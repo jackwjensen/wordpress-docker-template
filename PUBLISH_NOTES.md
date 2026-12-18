@@ -12,6 +12,23 @@ The rule, and when an entry is required, is in `.claude/rules/publishing.md`.
 
 ## Pending — next deploy
 
+### Server deny rules, core restored at every start (xmlrpc.php refused)
+**Applies to:** any site deployed from this template that takes this version. Informational for
+the template itself, which deploys nowhere.
+**Why it matters:** two behaviours change silently on deploy. (1) `vhconf.conf` now answers 403
+for `xmlrpc.php`, PHP in `wp-content/uploads`, `uploads/wc-logs`, `woocommerce_uploads`,
+`wpforms`, `wp-content/wflogs` and `*.log` under `wp-content` — a site using Jetpack, the
+WordPress mobile app or any other XML-RPC client loses it. (2) The entrypoint now rewrites core
+from the image at every start, also at the same version, so a hand-edited core file (a "quick
+fix" in `wp-includes`) is gone after the deploy.
+**Before deploying:** check whether the site uses XML-RPC (Jetpack active, mobile-app logins);
+if it does, delete the `xmlrpc\.php` context in the site's own `vhconf.conf`. Check that no
+change lives in core files rather than in a plugin or theme.
+**After:** load the public URL and confirm 200; `curl -sI https://<site>/xmlrpc.php` answers 403;
+upload a media file and open it (still 200).
+**Rollback:** revert the commit and push; the old vhconf and entrypoint come back at the next
+start.
+
 ### WordPress gets its own database account (`WORDPRESS_DB_PASSWORD` required)
 **Applies to:** any site deployed from this template that takes this version, and every local
 dev stack. Informational for the template itself, which deploys nowhere.

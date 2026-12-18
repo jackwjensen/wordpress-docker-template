@@ -26,10 +26,15 @@ type: reference
   WP-CLI; the upload limit (CLI and lsphp); `X-LSCACHE` + a real `X-LiteSpeed-Cache: hit`; a
   WP-CLI install against MySQL, connected as WordPress's own `wordpress` account with rights on
   its database only, and `scripts/ensure-db-user.sh` recreating that account (twice, idempotent)
-  after it is dropped; a removed, a NEW and an EDITED `.htaccess` each applied (the
+  after it is dropped; the install wizard gone after the WP-CLI install (password on stdin, as
+  `setup-server.sh` does it); `import-duplicator.sh` copying a package in and `--cleanup`
+  leaving nothing behind; 403 for PHP in uploads (`.php`, `.PHP`, `.phtml`, path info),
+  `xmlrpc.php`, plugins' private folders and `wp-content` logs, no symlink out of the docroot,
+  while an ordinary upload and page still serve; a removed, a NEW and an EDITED `.htaccess` each applied (the
   restart watcher — the docroot is first served with no `.htaccess`, else a server without the
   watcher passes too); salts + an imported table prefix surviving a restart;
-  `WORDPRESS_DEBUG=false` → off; and core upgraded from the image but never downgraded. It
+  `WORDPRESS_DEBUG=false` → off, the dev debug log outside the docroot; and core restored
+  (a changed core file at the image's version), upgraded from the image, never downgraded. It
   generates throwaway `MYSQL_ROOT_PASSWORD` and `WORDPRESS_DB_PASSWORD` values per run. Runs as Compose project `wordpress-smoke` with no published ports (probes inside
   the container via `COMPOSE_PROJECT_NAME`/`COMPOSE_FILE`), so it never deletes the dev stack's
   volumes and never needs host port 8080 — safe to run locally while another project holds 8080.
@@ -50,8 +55,9 @@ wordpress-docker-template → Package settings) for anonymous pulls.
 
 ## Dependency and community hygiene
 
-- **Dependabot** (`.github/dependabot.yml`): grouped, monthly updates for the `docker` (base
-  images + compose tags) and `github-actions` ecosystems.
+- **Dependabot** (`.github/dependabot.yml`): grouped updates — **weekly** for the `docker` (base
+  images, which carry WordPress core) and `docker-compose` (the mysql tag) ecosystems, so a core
+  security release is proposed within days; monthly for `github-actions`.
 - **Community health**: `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, issue/PR
   templates, `CODEOWNERS`, `.editorconfig`.
 
@@ -74,7 +80,7 @@ wordpress-docker-template → Package settings) for anonymous pulls.
 |------|---------|
 | `Dockerfile` | Builds the image (OpenLiteSpeed + lsphp 8.5, core from the official image, WP-CLI, uploads.ini, HEALTHCHECK) |
 | `docker/openlitespeed/httpd_config.conf` | OpenLiteSpeed server config (www-data, no web admin, :8080 + :80, cache module) |
-| `docker/openlitespeed/vhconf.conf` | The virtual host (`.htaccess` rewrites, dotfiles hidden) |
+| `docker/openlitespeed/vhconf.conf` | The virtual host (`.htaccess` rewrites; dotfiles, PHP in uploads, xmlrpc.php, plugin-private folders and logs refused) |
 | `docker/openlitespeed/entrypoint.sh` | Container start: core install/upgrade, wp-config.php, then OpenLiteSpeed |
 | `docker/openlitespeed/make-wp-config.php` | Writes wp-config.php from `WORDPRESS_*` (keeps salts + table prefix) |
 | `docker/openlitespeed/wp-cli.yml`, `wp.sh` | WP-CLI config (`mod_rewrite` → `.htaccess`) and the `wp` wrapper |
@@ -84,8 +90,8 @@ wordpress-docker-template → Package settings) for anonymous pulls.
 | `.github/workflows/ci.yml` | Checks on every push/PR, then the deploy on `master` |
 | `.github/workflows/release.yml` | Tag `v*` → GHCR + GitHub Release |
 | `config/uploads.ini` | PHP upload limits (256M) |
-| `scripts/setup-server.sh` | One-time server setup (clones, creates .env, builds + starts containers, fixes permissions) |
-| `scripts/import-duplicator.sh` | Copies Duplicator files into the container |
+| `scripts/setup-server.sh` | One-time server setup (deploy user, clone, .env, build + start, WordPress install with a generated admin password) |
+| `scripts/import-duplicator.sh` | Copies Duplicator files into the container; `--cleanup` removes them again |
 | `scripts/ensure-db-user.sh` | Gives WordPress its own MySQL account, limited to its database (runs inside the mysql container) |
 | `scripts/sync-db-from-prod.sh`, `.bat` | Pull the production DB to local (bash / Windows cmd) |
 | `scripts/healthcheck.sh` | Shared HTTP health probe (CI, deploy, setup) |

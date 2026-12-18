@@ -53,9 +53,11 @@ seed_wp_content() {
 }
 
 # 1. The volume keeps core, wp-config.php (its secret keys) and .htaccess (permalinks and
-#    LiteSpeed Cache's rules) across deploys. Core still follows the image: a newer image
-#    replaces core's own files, and a volume that is newer than the image (WordPress updated
-#    itself) is never downgraded.
+#    LiteSpeed Cache's rules) across deploys. Core still follows the image: an image of the same
+#    or a newer version rewrites core's own files at every start — so a core file changed in the
+#    volume (a backdoor, a botched edit) is put back by the next restart or deploy rather than
+#    surviving until the next WordPress release — and a volume that is newer than the image
+#    (WordPress updated itself) is never downgraded.
 if [ ! -e "$WP_ROOT/wp-includes/version.php" ]; then
   echo "WordPress core not found in $WP_ROOT — installing it from the image"
   install_core_files
@@ -64,8 +66,12 @@ else
   image_version="$(wp_version "$WP_SRC")"
   installed_version="$(wp_version "$WP_ROOT")"
   # shellcheck disable=SC2016  # PHP's $argv, single-quoted on purpose
-  if php -r 'exit(version_compare($argv[1], $argv[2], ">") ? 0 : 1);' "$image_version" "$installed_version"; then
-    echo "Upgrading WordPress core $installed_version → $image_version from the image"
+  if php -r 'exit(version_compare($argv[1], $argv[2], ">=") ? 0 : 1);' "$image_version" "$installed_version"; then
+    if [ "$image_version" = "$installed_version" ]; then
+      echo "Restoring WordPress core $image_version from the image"
+    else
+      echo "Upgrading WordPress core $installed_version → $image_version from the image"
+    fi
     install_core_files
   fi
 fi

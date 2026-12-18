@@ -19,7 +19,9 @@ services:
     # every site built from this template is its own instance (infrastructure.md).
     container_name: ${COMPOSE_PROJECT_NAME:-wordpress}-web
     ports:
-      - "8080:8080"
+      # Loopback only (Jack, 2026-12-18): the dev site runs with debug output on and seed
+      # accounts, so it is not for anyone else on the same wifi. Same port number as the registry.
+      - "127.0.0.1:8080:8080"
     environment:
       WORDPRESS_DB_HOST: mysql
       WORDPRESS_DB_NAME: wordpress
@@ -31,7 +33,9 @@ services:
       # Written into wp-config.php at every container start (docker/openlitespeed/) —
       # change it here and restart; never edit wp-config.php itself.
       WORDPRESS_CONFIG_EXTRA: |
-        define('WP_DEBUG_LOG', true);
+        // Outside the docroot (the ols-logs volume): WordPress's default, wp-content/debug.log,
+        // is a URL anyone can fetch. ./dev.sh logs tails it.
+        define('WP_DEBUG_LOG', '/usr/local/lsws/logs/wp-debug.log');
         define('WP_DEBUG_DISPLAY', true);
         define('SCRIPT_DEBUG', true);
         define('WP_CACHE', true);

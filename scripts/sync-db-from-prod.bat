@@ -20,6 +20,9 @@ if "%DEPLOY_HOST%"=="" (
     goto end
 )
 
+rem SSH as the deploy user (DEPLOY_USER, default deploy) - never root, which a dump does not need.
+set SSH_USER=%DEPLOY_USER%
+if "%SSH_USER%"=="" set SSH_USER=deploy
 set SITE_NAME=%~1
 set PROD_DOMAIN=%~2
 set LOCAL_URL=%~3
@@ -32,7 +35,9 @@ if not exist backups mkdir backups
 
 echo Step 1: Dumping production database...
 echo   (You may be prompted for your SSH passphrase)
-ssh root@%DEPLOY_HOST% "cd /opt/apps/%SITE_NAME% && MYSQL_PWD=$(grep MYSQL_ROOT_PASSWORD .env | cut -d= -f2) docker compose exec -T -e MYSQL_PWD mysql mysqldump -uroot wordpress" > backups\prod_sync.sql
+rem The dump runs inside the server's mysql container, which already holds the password in its
+rem own environment ($MYSQL_ROOT_PASSWORD is expanded by sh there), so .env is never read for it.
+ssh %SSH_USER%@%DEPLOY_HOST% "cd /opt/apps/%SITE_NAME% && docker compose exec -T mysql sh -c 'MYSQL_PWD=$MYSQL_ROOT_PASSWORD exec mysqldump -uroot wordpress'" > backups\prod_sync.sql
 if errorlevel 1 (
     echo ERROR: Failed to dump production database. Check SSH connection.
     goto end
@@ -59,6 +64,7 @@ docker compose exec -T -u root wordpress chown -R www-data:www-data /var/www/htm
 
 echo.
 echo Done! Local DB is now a copy of production.
+echo backups\prod_sync.sql holds production's personal data (git-ignored); delete it when done.
 echo Open %LOCAL_URL%
 
 :end

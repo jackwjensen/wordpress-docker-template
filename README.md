@@ -79,7 +79,7 @@ the environment-specific bits.
 
 | | Local (`docker-compose.yml`) | Production (`+ docker-compose.production.yml`) |
 | --- | --- | --- |
-| WordPress | Built from `Dockerfile`, OpenLiteSpeed on port `8080:8080`, debug on | Same image, OpenLiteSpeed on `:80`, no published port, debug off, `DISALLOW_FILE_EDIT` + `DISALLOW_FILE_MODS` |
+| WordPress | Built from `Dockerfile`, OpenLiteSpeed on `127.0.0.1:8080` (this machine only), debug on | Same image, OpenLiteSpeed on `:80`, no published port, debug off, `DISALLOW_FILE_EDIT` + `DISALLOW_FILE_MODS` |
 | MySQL | `127.0.0.1:3307` (this machine only) | No published port |
 | Database password | Generated into `.env` by `dev.sh up` | Generated into `.env` by `setup-server.sh` |
 | Container | `www-data`, read-only root filesystem | Same |
@@ -119,7 +119,11 @@ Two things work differently from the official WordPress image:
   `.htaccess`, so a deploy keeps permalinks, cache rules and logins. Core still
   follows the image: when the image carries a newer WordPress than the volume, the
   entrypoint replaces core's files (never `wp-content`, `wp-config.php` or
-  `.htaccess`, and never a downgrade). After a major upgrade, WordPress asks for
+  `.htaccess`, and never a downgrade) — and at the same version it restores them at
+  every start, so a tampered core file does not survive a restart.
+- **The server refuses** PHP in `wp-content/uploads`, `xmlrpc.php`, plugins'
+  private folders and log files (in `vhconf.conf`: OpenLiteSpeed ignores deny rules
+  in `.htaccess`). After a major upgrade, WordPress asks for
   its database update on the next admin visit.
 
 Local dev and production both build the image; tagged releases publish it to GHCR:
@@ -222,8 +226,10 @@ bash tests/smoke.sh                          # builds the image + brings up the 
 and the root filesystem is read-only, that the baked-in `upload_max_filesize` is
 active, that LiteSpeed's page cache answers a cacheable page with a hit, that
 WordPress installs against MySQL as its own limited account (never root), that permalinks work through `.htaccess` and an
-edited `.htaccess` is applied, that a restart keeps the secret keys and table
-prefix, and that core is upgraded from a newer image but never downgraded. It runs as its own
+edited `.htaccess` is applied, that the server refuses PHP in uploads, `xmlrpc.php`
+and plugins' private files, that the Duplicator script cleans up after itself, that a
+restart keeps the secret keys and table prefix, and that core is restored at the same
+version, upgraded from a newer image, and never downgraded. It runs as its own
 Compose project (`wordpress-smoke`) with no published ports, so it never touches
 your dev stack's data and never needs port 8080.
 
@@ -237,10 +243,14 @@ Docker host on push to `master` — only after the lint and smoke-test jobs pass
 logs in as a named non-root user (`deploy`, in the docker group) and verifies the
 server's host key. To activate it:
 
-1. On the server, as root, run `./scripts/setup-server.sh <site-name> <repo-url>`
+1. On the server, as root, run
+   `./scripts/setup-server.sh <site-name> <repo-url> <site-url> <admin-email>`
    once (read its header first: the `deploy` user needs read access to the repo). It
    creates the `deploy` user, clones the repo as that user, generates the DB
-   password, builds the image, starts the stack, and prints the values for step 2.
+   passwords, builds the image, starts the stack, installs WordPress before anything
+   outside the server can reach it (so its install wizard is never public), and
+   prints the admin password — **once; store it in your password manager** — and
+   the values for step 2.
 2. Add three repository **secrets**:
    - `DEPLOY_HOST` — your server's host or IP
    - `DEPLOY_SSH_KEY` — a private SSH key whose public half is in
@@ -281,12 +291,15 @@ build-provenance attestation, and drafts release notes.
 ## Migrating an existing site
 
 1. Install the [Duplicator](https://wordpress.org/plugins/duplicator/) plugin on
-   the existing site and create a package (`installer.php` + archive zip).
-2. Set up the server with `scripts/setup-server.sh` and finish the WordPress
-   install wizard (throwaway values — Duplicator overwrites everything).
+   the existing site and create a package (`installer.php` + archive zip) **with an
+   installer password** (Installer → Security → Password): until the cleanup in
+   step 5, both files sit in the public docroot.
+2. Set up the server with `scripts/setup-server.sh` (it installs WordPress; Duplicator
+   replaces that install).
 3. Copy the Duplicator files to the server and run
    `scripts/import-duplicator.sh installer.php <archive.zip>`.
-4. Open `https://example.com/installer.php` and complete the wizard:
+4. Open `https://example.com/installer.php`, enter the installer password, and
+   complete the wizard:
    - **DB Host**: `mysql` (NOT `localhost` — containers use Docker DNS)
    - **DB Name**: `wordpress` · **DB User**: `wordpress` (never `root`)
    - **DB Password**: from `WORDPRESS_DB_PASSWORD` in the server's `.env`
@@ -294,10 +307,13 @@ build-provenance attestation, and drafts release notes.
    Duplicator writes its own `wp-config.php`; the container rewrites it at the
    next start, keeping the secret keys and the imported table prefix. Then save
    Settings → Permalinks once, so `.htaccess` gets the rewrite rules.
-5. Commit the `wp-content/themes/` and `wp-content/plugins/` changes and push, then
+5. **At once:** `scripts/import-duplicator.sh --cleanup` — removes the installer,
+   the archive (the whole site, password hashes included) and Duplicator's working
+   files from the docroot.
+6. Commit the `wp-content/themes/` and `wp-content/plugins/` changes and push, then
    hand those folders back to the `deploy` user as the import script prints, so
    the next deploy's `git pull` can write them.
-6. Sync the production DB to local: `./scripts/sync-db-from-prod.sh <site-name> example.com`
+7. Sync the production DB to local: `./scripts/sync-db-from-prod.sh <site-name> example.com`
    (requires the `DEPLOY_HOST` env var; see the script's note about serialized data).
 
 ## Database strategy

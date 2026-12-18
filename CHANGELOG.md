@@ -12,6 +12,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (`WORDPRESS_DB_USER`, default `wordpress`) limited to the `wordpress` database, created by
   the mysql image on an empty volume and by the new `scripts/ensure-db-user.sh` on an existing
   one. `WORDPRESS_DB_PASSWORD` is now required in `.env` (see `PUBLISH_NOTES.md`).
+- **The server refuses** PHP in `wp-content/uploads`, `xmlrpc.php`, plugins' private folders
+  (`wc-logs`, `woocommerce_uploads`, `wpforms`, `wflogs`) and `*.log` under `wp-content`
+  (`vhconf.conf` — OpenLiteSpeed ignores `.htaccess` deny rules), and no symlink out of the
+  docroot is followed (`checkSymbolLink` beside the vhost's existing `restrained`).
+- **Core files are restored at every start** from an image of the same version, not only
+  upgraded from a newer one, so a tampered core file does not survive a restart or deploy.
+- **No public install wizard:** `setup-server.sh` now takes `<site-url> <admin-email>` and
+  installs WordPress itself, printing the generated admin password once.
+- **Duplicator:** `import-duplicator.sh --cleanup` removes the installer, archive and working
+  files; the script and README require an installer password.
+- **Dev site on `127.0.0.1:8080`** (was all interfaces) and the dev debug log moved out of the
+  docroot to `/usr/local/lsws/logs/wp-debug.log`.
+- `sync-db-from-prod` connects as the deploy user (`DEPLOY_USER`, default `deploy`) instead of
+  root, dumps with the container's own password, and validates its URL arguments.
+- Dependabot proposes base-image updates weekly (was monthly).
 
 ### Upgrading a site already deployed from the 1.0.0 (Apache) template
 

@@ -53,16 +53,37 @@ A failure to read or write stops the container start, so the deploy health check
 
 Core, `wp-config.php` and `.htaccess` live in the `wp-html` volume, so a deploy
 (`--force-recreate`) keeps logins, permalinks and LiteSpeed Cache's rules. The entrypoint copies
-core into an empty volume, and replaces core's own files — never `wp-content`, `wp-config.php` or
-`.htaccess` — when the image's WordPress is newer than the volume's. It never downgrades. So a
-Dependabot base-image bump still updates core on the next deploy, as it did when core lived in
-the container layer.
+core into an empty volume, and at every start rewrites core's own files — never `wp-content`,
+`wp-config.php` or `.htaccess` — when the image's WordPress is the same as the volume's or newer.
+It never downgrades. So a Dependabot base-image bump still updates core on the next deploy, as it
+did when core lived in the container layer, and a core file changed in the volume (a planted
+backdoor) is put back by the next restart instead of surviving until the next WordPress release.
+
+## Why the deny rules are in vhconf.conf
+
+OpenLiteSpeed reads only the rewrite rules from `.htaccess`; `Deny from all` and
+`Require all denied` there are ignored (measured on Ellengaard, EG-082: Wordfence's "Disable Code
+Execution for Uploads" left a `.php` in uploads running). So the server refuses, in
+`vhconf.conf`: PHP in `wp-content/uploads` (any case, and with path info); `xmlrpc.php`
+(`system.multicall` password guessing, pingback reflection — a site that needs it removes the
+block in its own copy); plugins' private folders (`uploads/wc-logs`, `woocommerce_uploads`,
+`wpforms`, `wp-content/wflogs`); and `*.log` under `wp-content`. A symlink out of the docroot
+is not followed: the vhost's `restrained 1` already refuses files outside `vhRoot`, and
+`httpd_config.conf` adds `checkSymbolLink 1` as a second layer. Measured 2026-12-18: the smoke
+test serves `/etc/passwd` through a planted link only with both switched off.
+
+## Why WordPress has its own database account and the install runs from the CLI
+
+WordPress connects as `WORDPRESS_DB_USER` with rights on its own database only, never root (see
+"The database passwords" below). A new server gets WordPress installed by `setup-server.sh`
+through WP-CLI before any proxy reaches it: a fresh WordPress answers every URL with its install
+wizard, and whoever completes it first owns the site.
 
 ## Compose files
 
 | File | Purpose |
 |------|---------|
-| `docker-compose.yml` | Base config + local dev: container names, read-only + mounts, password from `.env`, ports 8080:8080 and `127.0.0.1:3307`, debug on, **no `restart:`** |
+| `docker-compose.yml` | Base config + local dev: container names, read-only + mounts, passwords from `.env`, ports `127.0.0.1:8080:8080` and `127.0.0.1:3307`, debug on (log in `ols-logs`), **no `restart:`** |
 | `docker-compose.production.yml` | Production overrides: no ports, joins `nginx-proxy-network`, debug off, `DISALLOW_FILE_EDIT` + `DISALLOW_FILE_MODS`, `restart: unless-stopped` on every service |
 
 Merged in production via `COMPOSE_FILE=docker-compose.yml:docker-compose.production.yml` in the
@@ -71,7 +92,8 @@ server via `docker compose up --build`); only `mysql` uses an upstream image dir
 set `WP_CACHE` true (for LiteSpeed Cache; harmless without it).
 
 **Local ports follow the Allegro IT dev port registry** (`.claude/rules/infrastructure.md`): 8080
-the site, `127.0.0.1:3307` the database — never 3306, never the short `"3307:3306"` form (that
+the site — bound to `127.0.0.1` here (Jack, 2026-12-18), because the dev site runs with debug output
+and seed accounts that nobody else on the network should reach — `127.0.0.1:3307` the database — never 3306, never the short `"3307:3306"` form (that
 binds every interface). All local projects share these numbers and only one runs at a time, so
 the base file has no restart policy: a self-restarting stack would come back after a Docker
 Desktop restart and hold the ports against the next project. OpenLiteSpeed listens on 8080 inside

@@ -47,7 +47,7 @@ goto end
 
 :logs
 rem OpenLiteSpeed writes its errors and PHP's to files in the container, not to docker logs.
-docker compose exec wordpress tail -n 50 -F /usr/local/lsws/logs/error.log /usr/local/lsws/logs/stderr.log
+docker compose exec wordpress tail -n 50 -F /usr/local/lsws/logs/error.log /usr/local/lsws/logs/stderr.log /usr/local/lsws/logs/wp-debug.log
 goto end
 
 :cli

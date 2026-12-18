@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
 # Provision a server for this site (run once, as root, on the target host).
-# Usage: ./scripts/setup-server.sh <site-name> <repo-url>
-# Example: ./scripts/setup-server.sh my-site git@github-my-site:you/my-site.git
+# Usage: ./scripts/setup-server.sh <site-name> <repo-url> <site-url> <admin-email>
+# Example: ./scripts/setup-server.sh my-site git@github-my-site:you/my-site.git https://example.com you@example.com
+#
+# It also runs the WordPress install itself (WP-CLI, in the container), before any reverse
+# proxy points at the site: a fresh WordPress answers every URL with its install wizard, and
+# whoever completes that first owns the site. The first admin's password is generated and
+# printed ONCE at the end — store it in the password manager; it is saved nowhere.
 #
 # The site is owned and deployed by a named non-root user (default `deploy`, override with
 # DEPLOY_USER=...) in the docker group — never root (.claude/rules/publishing.md). Docker-group
@@ -20,10 +25,28 @@
 
 set -euo pipefail
 
-SITE_NAME="${1:?Usage: setup-server.sh <site-name> <repo-url>}"
-REPO_URL="${2:?Usage: setup-server.sh <site-name> <repo-url>}"
+USAGE="Usage: setup-server.sh <site-name> <repo-url> <site-url> <admin-email>"
+SITE_NAME="${1:?$USAGE}"
+REPO_URL="${2:?$USAGE}"
+SITE_URL="${3:?$USAGE}"
+ADMIN_EMAIL="${4:?$USAGE}"
 DEPLOY_USER="${DEPLOY_USER:-deploy}"
 APP_DIR="/opt/apps/${SITE_NAME}"
+
+# The site name becomes a path, a container name and an admin login; the URL and the e-mail go
+# into a command line. Plain shapes only, checked before anything is created.
+if ! printf '%s' "$SITE_NAME" | grep -Eq '^[a-z0-9][a-z0-9-]*$'; then
+  echo "Error: site-name '$SITE_NAME' may hold only lowercase letters, digits and -" >&2
+  exit 1
+fi
+if ! printf '%s' "$SITE_URL" | grep -Eq '^https?://[A-Za-z0-9.-]+(:[0-9]+)?$'; then
+  echo "Error: site-url '$SITE_URL' must look like https://example.com (no path, no trailing /)" >&2
+  exit 1
+fi
+if ! printf '%s' "$ADMIN_EMAIL" | grep -Eq '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]+$'; then
+  echo "Error: admin-email '$ADMIN_EMAIL' does not look like an e-mail address" >&2
+  exit 1
+fi
 
 if [ "$(id -u)" -ne 0 ]; then
   echo "Error: run as root — it creates the $DEPLOY_USER user and $APP_DIR" >&2
@@ -74,6 +97,15 @@ as_deploy "cd $(printf '%q' "$APP_DIR") && docker compose exec -T mysql sh -s < 
 echo "Waiting for WordPress to come up..."
 as_deploy "cd $(printf '%q' "$APP_DIR") && bash scripts/healthcheck.sh http://localhost/ 30 5 wordpress"
 
+# Install WordPress now, while nothing outside the server can reach it, so its install wizard
+# is never public. The password goes in on stdin (--prompt), never on a command line.
+ADMIN_USER="${SITE_NAME}-admin"
+ADMIN_PASSWORD="$(new_password)"
+echo "Installing WordPress (admin: $ADMIN_USER)..."
+printf '%s\n' "$ADMIN_PASSWORD" | as_deploy "cd $(printf '%q' "$APP_DIR") && docker compose exec -T wordpress wp core install \
+  --url=$(printf '%q' "$SITE_URL") --title=$(printf '%q' "$SITE_NAME") --admin_user=$(printf '%q' "$ADMIN_USER") \
+  --admin_email=$(printf '%q' "$ADMIN_EMAIL") --skip-email --prompt=admin_password"
+
 # The host key the deploy pins. appleboy/ssh-action is a Go client, which negotiates ECDSA where
 # OpenSSH prefers ed25519 — so the ECDSA fingerprint is the one it checks.
 HOST_FINGERPRINT="$(ssh-keygen -lf /etc/ssh/ssh_host_ecdsa_key.pub 2>/dev/null | awk '{print $2}' || true)"
@@ -83,6 +115,10 @@ echo "=== Setup complete ==="
 echo "App directory:   $APP_DIR (owned by $DEPLOY_USER)"
 echo "DB passwords:    saved in ${APP_DIR}/.env (MYSQL_ROOT_PASSWORD; WordPress's own WORDPRESS_DB_PASSWORD)"
 echo "Container name:  ${SITE_NAME}-web"
+echo "WordPress:       installed for $SITE_URL"
+echo "Admin login:     $ADMIN_USER"
+echo "Admin password:  $ADMIN_PASSWORD"
+echo "                 ^ shown ONCE and saved nowhere: store it in the password manager now"
 echo ""
 echo "Next steps:"
 echo "  1. Nginx Proxy Manager: proxy host → ${SITE_NAME}-web, port 80 (not 8080)"
@@ -93,6 +129,6 @@ echo "                                /home/$DEPLOY_USER/.ssh/authorized_keys, c
 echo "                                github-actions-${SITE_NAME}-deploy-key"
 echo "       DEPLOY_HOST_FINGERPRINT  ${HOST_FINGERPRINT:-<no ECDSA host key: use ssh-keygen -lf on the key sshd offers>}"
 echo "     (repository variable DEPLOY_USER only if the user is not '$DEPLOY_USER')"
-echo "  3. Complete the WordPress install in the browser (throwaway values if Duplicator follows)"
-echo "  4. Import with Duplicator if migrating (scripts/import-duplicator.sh)"
+echo "  3. Import with Duplicator if migrating (scripts/import-duplicator.sh) — it replaces"
+echo "     this install, admin account included"
 echo ""

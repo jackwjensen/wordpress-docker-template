@@ -2,10 +2,12 @@ version: 2
 updates:
   # Base images (Dockerfile FROM). Every tag is pinned to one exact release, so these
   # proposals are how a pin moves.
+  # Weekly, not monthly: the WordPress base carries core, and a core security release should
+  # not wait up to a month for its proposal (security scan, 2026-12-18).
   - package-ecosystem: docker
     directory: /
     schedule:
-      interval: monthly
+      interval: weekly
     groups:
       docker:
         patterns: ["*"]
@@ -17,7 +19,7 @@ updates:
   - package-ecosystem: docker-compose
     directory: /
     schedule:
-      interval: monthly
+      interval: weekly
     groups:
       docker-compose:
         patterns: ["*"]
