@@ -64,11 +64,12 @@ backdoor) is put back by the next restart instead of surviving until the next Wo
 OpenLiteSpeed reads only the rewrite rules from `.htaccess`; `Deny from all` and
 `Require all denied` there are ignored (measured on Ellengaard, EG-082: Wordfence's "Disable Code
 Execution for Uploads" left a `.php` in uploads running). So the server refuses, in
-`vhconf.conf`: PHP in `wp-content/uploads` (any case, and with path info); `xmlrpc.php`
-(`system.multicall` password guessing, pingback reflection — a site that needs it removes the
-block in its own copy); plugins' private folders (`uploads/wc-logs`, `woocommerce_uploads`,
-`wpforms`, `wp-content/wflogs`); and `*.log` under `wp-content`. A symlink out of the docroot
-is not followed: the vhost's `restrained 1` already refuses files outside `vhRoot`, and
+`vhconf.conf`: PHP in `wp-content/uploads` (any case, and with path info); WordPress's XML-RPC
+endpoint (`system.multicall` password guessing, pingback reflection — a site that needs it
+removes the block in its own copy); plugins' private folders under uploads (WooCommerce's logs
+and uploads, WPForms) and Wordfence's log folder; and `*.log` under `wp-content`. The exact
+paths are the `context` regexes in `vhconf.conf`. A symlink out of the docroot is not followed:
+the vhost's `restrained 1` already refuses files outside its root folder, and
 `httpd_config.conf` adds `checkSymbolLink 1` as a second layer. Measured 2026-12-18: the smoke
 test serves `/etc/passwd` through a planted link only with both switched off.
 

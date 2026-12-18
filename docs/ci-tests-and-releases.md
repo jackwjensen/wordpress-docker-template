@@ -29,7 +29,7 @@ type: reference
   after it is dropped; the install wizard gone after the WP-CLI install (password on stdin, as
   `setup-server.sh` does it); `import-duplicator.sh` copying a package in and `--cleanup`
   leaving nothing behind; 403 for PHP in uploads (`.php`, `.PHP`, `.phtml`, path info),
-  `xmlrpc.php`, plugins' private folders and `wp-content` logs, no symlink out of the docroot,
+  the XML-RPC endpoint, plugins' private folders and `wp-content` logs, no symlink out of the docroot,
   while an ordinary upload and page still serve; a removed, a NEW and an EDITED `.htaccess` each applied (the
   restart watcher — the docroot is first served with no `.htaccess`, else a server without the
   watcher passes too); salts + an imported table prefix surviving a restart;
