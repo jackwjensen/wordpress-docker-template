@@ -21,9 +21,10 @@ jobs:
   lint:
     name: Lint & static checks
     runs-on: ubuntu-latest
-    # Both compose files require it; a fake value is enough for `docker compose config`.
+    # Both compose files require them; a fake value is enough for `docker compose config`.
     env:
       MYSQL_ROOT_PASSWORD: ci-validate-only # standards: committed-credential exempt -- fake value for `docker compose config` only; no database ever starts with it
+      WORDPRESS_DB_PASSWORD: ci-validate-only # standards: committed-credential exempt -- fake value for `docker compose config` only; no database ever starts with it
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -163,6 +164,10 @@ jobs:
 
             # Recreate the containers from what was just pulled and built.
             docker compose up --force-recreate -d
+
+            # WordPress's own database account, also on a volume that predates it. Runs inside
+            # the mysql container, which holds the values from .env; a failure rolls back.
+            docker compose exec -T mysql sh -s < scripts/ensure-db-user.sh
 
             # Verify WordPress actually SERVES HTTP, not merely that containers are
             # "running" (a container can be up while WordPress returns 500 on a DB

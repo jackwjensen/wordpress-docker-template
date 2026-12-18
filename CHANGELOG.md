@@ -6,6 +6,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Security
+
+- **WordPress no longer connects to MySQL as root.** It has its own account
+  (`WORDPRESS_DB_USER`, default `wordpress`) limited to the `wordpress` database, created by
+  the mysql image on an empty volume and by the new `scripts/ensure-db-user.sh` on an existing
+  one. `WORDPRESS_DB_PASSWORD` is now required in `.env` (see `PUBLISH_NOTES.md`).
+
 ### Upgrading a site already deployed from the 1.0.0 (Apache) template
 
 The first deploy of this version changes who deploys, what the container is called, and

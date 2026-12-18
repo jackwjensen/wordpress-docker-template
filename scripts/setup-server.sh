@@ -51,19 +51,23 @@ install -d -m 755 /opt/apps
 install -d -m 755 -o "$DEPLOY_USER" -g "$DEPLOY_USER" "$APP_DIR"
 as_deploy "git clone $(printf '%q' "$REPO_URL") $(printf '%q' "$APP_DIR")"
 
-# Production .env: a strong, shell-safe database password (alphanumeric only), readable by the
-# deploy user alone.
-MYSQL_PASSWORD="$(openssl rand -base64 32 | tr -d '/+=' | head -c 32)"
+# Production .env: strong, shell-safe database passwords (alphanumeric only) -- root's, and
+# WordPress's own account's (scripts/ensure-db-user.sh) -- readable by the deploy user alone.
+new_password() { openssl rand -base64 32 | tr -d '/+=' | head -c 32; }
 cat > "$APP_DIR/.env" <<EOF
 COMPOSE_FILE=docker-compose.yml:docker-compose.production.yml
 COMPOSE_PROJECT_NAME=${SITE_NAME}
-MYSQL_ROOT_PASSWORD=${MYSQL_PASSWORD}
+MYSQL_ROOT_PASSWORD=$(new_password)
+WORDPRESS_DB_USER=wordpress
+WORDPRESS_DB_PASSWORD=$(new_password)
 EOF
 chown "$DEPLOY_USER:$DEPLOY_USER" "$APP_DIR/.env"
 chmod 600 "$APP_DIR/.env"
 
 echo "Building image and starting containers..."
 as_deploy "cd $(printf '%q' "$APP_DIR") && docker compose up --build -d"
+# A fresh volume already has the account (the mysql image creates it); idempotent either way.
+as_deploy "cd $(printf '%q' "$APP_DIR") && docker compose exec -T mysql sh -s < scripts/ensure-db-user.sh"
 
 # Wait until WordPress actually serves HTTP (replaces a fixed sleep). Probes inside the
 # container because production publishes no host port.
@@ -77,7 +81,7 @@ HOST_FINGERPRINT="$(ssh-keygen -lf /etc/ssh/ssh_host_ecdsa_key.pub 2>/dev/null |
 echo ""
 echo "=== Setup complete ==="
 echo "App directory:   $APP_DIR (owned by $DEPLOY_USER)"
-echo "MySQL password:  saved in ${APP_DIR}/.env (MYSQL_ROOT_PASSWORD)"
+echo "DB passwords:    saved in ${APP_DIR}/.env (MYSQL_ROOT_PASSWORD; WordPress's own WORDPRESS_DB_PASSWORD)"
 echo "Container name:  ${SITE_NAME}-web"
 echo ""
 echo "Next steps:"

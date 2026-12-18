@@ -6,7 +6,8 @@
 #   1. OpenLiteSpeed serves HTTP on :8080 and :80   (via the shared healthcheck)
 #   2. Baked-in PHP upload limit active, in lsphp   (proves the Dockerfile COPY shipped)
 #   3. LiteSpeed's page cache works                 (X-LSCACHE set, a cacheable response hits)
-#   4. WordPress installs and reaches MySQL         (WP-CLI in the image)
+#   4. WordPress installs and reaches MySQL         (WP-CLI in the image), as its own account
+#      limited to its database, which scripts/ensure-db-user.sh also creates on an older volume
 #   5. Permalinks via .htaccess                     (wp rewrite flush --hard, pretty URL serves)
 #   6. A restart keeps the secret keys and an imported table prefix; WORDPRESS_DEBUG=false is off
 #   7. Core follows the image: an older core is upgraded, a newer one never downgraded
@@ -29,8 +30,9 @@ export COMPOSE_PROJECT_NAME=wordpress-smoke
 export COMPOSE_PATH_SEPARATOR=:
 export COMPOSE_FILE=docker-compose.yml:tests/docker-compose.smoke.yml
 # A fresh password per run, for a database that lives only as long as the test.
-MYSQL_ROOT_PASSWORD="smoke-$(head -c 18 /dev/urandom | base64 | tr -dc 'A-Za-z0-9')"
-export MYSQL_ROOT_PASSWORD
+MYSQL_ROOT_PASSWORD="smoke$(head -c 18 /dev/urandom | base64 | tr -dc 'A-Za-z0-9')"
+WORDPRESS_DB_PASSWORD="smoke$(head -c 18 /dev/urandom | base64 | tr -dc 'A-Za-z0-9')"
+export MYSQL_ROOT_PASSWORD WORDPRESS_DB_PASSWORD
 COMPOSE=(docker compose)
 
 cleanup() { "${COMPOSE[@]}" down -v >/dev/null 2>&1 || true; }
@@ -38,6 +40,9 @@ trap cleanup EXIT
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 in_wp() { "${COMPOSE[@]}" exec -T wordpress "$@"; }
+# One SQL statement as MySQL's root, inside the mysql container (the password stays there).
+as_db_root() { "${COMPOSE[@]}" exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot -N -e "$1"' sh "$1"; }
+ensure_db_user() { "${COMPOSE[@]}" exec -T mysql sh -s < scripts/ensure-db-user.sh; }
 wp() { "${COMPOSE[@]}" exec -T wordpress wp "$@"; }
 # shellcheck disable=SC2016  # PHP's $wp_version, single-quoted on purpose
 installed_version() { in_wp php -r 'include "/var/www/html/wp-includes/version.php"; echo $wp_version;'; }
@@ -89,6 +94,20 @@ printf '%s' "$install_html" | grep -qi "Error establishing a database connection
 printf '%s' "$install_html" | grep -qi "wordpress" || fail "install page did not render as expected"
 wp core install --url="$URL" --title=Smoke --admin_user=smoke \
   --admin_password="$(head -c 18 /dev/urandom | base64)" --admin_email=smoke@example.com --skip-email --quiet
+
+echo "==> Asserting WordPress uses its own database account, limited to its database"
+# shellcheck disable=SC2016  # PHP's $wpdb, single-quoted on purpose
+db_identity() { wp eval 'global $wpdb; echo $wpdb->get_var( "SELECT CURRENT_USER()" );'; }
+[ "$(db_identity)" = "wordpress@%" ] || fail "WordPress connects to MySQL as '$(db_identity)', not its own 'wordpress' account"
+# shellcheck disable=SC2016
+grants="$(wp eval 'global $wpdb; echo implode( "\n", $wpdb->get_col( "SHOW GRANTS" ) );')"
+printf '%s\n' "$grants" | grep -v '^GRANT USAGE ON \*\.\* ' | grep -v ' ON `wordpress`\.\* ' \
+  && fail "WordPress's account holds rights beyond the wordpress database"
+# A site whose volume predates the account: scripts/ensure-db-user.sh creates it there too.
+as_db_root "DROP USER 'wordpress'@'%'"
+ensure_db_user >/dev/null || fail "scripts/ensure-db-user.sh failed on a database without the account"
+[ "$(db_identity)" = "wordpress@%" ] || fail "scripts/ensure-db-user.sh did not restore WordPress's account"
+ensure_db_user >/dev/null || fail "scripts/ensure-db-user.sh is not safe to run twice"
 
 echo "==> Asserting permalinks work through .htaccess, and a changed .htaccess is applied"
 # OpenLiteSpeed keeps the .htaccess it loaded until it restarts; the entrypoint's watcher

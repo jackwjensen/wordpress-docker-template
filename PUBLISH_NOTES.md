@@ -12,6 +12,23 @@ The rule, and when an entry is required, is in `.claude/rules/publishing.md`.
 
 ## Pending — next deploy
 
+### WordPress gets its own database account (`WORDPRESS_DB_PASSWORD` required)
+**Applies to:** any site deployed from this template that takes this version, and every local
+dev stack. Informational for the template itself, which deploys nowhere.
+**Why it matters:** WordPress no longer connects as MySQL root. Both compose files now refuse to
+start without `WORDPRESS_DB_PASSWORD` in `.env`, so a server without it fails the deploy (which
+rolls back to the old, root-connected version).
+**Before deploying** (on the server, as `deploy`, in `/opt/apps/<site>`): add two lines to `.env`:
+`WORDPRESS_DB_USER=wordpress` and `WORDPRESS_DB_PASSWORD=<32 letters and digits>` (for example
+`openssl rand -base64 32 | tr -d '/+=' | head -c 32`). Locally, `dev.sh up` / `dev.bat up` add
+them by themselves.
+**During the deploy:** `scripts/ensure-db-user.sh` creates the account on the existing volume
+(the mysql image only does so on an empty one) and the health check follows.
+**After:** load the public URL and confirm 200; in the container,
+`wp eval 'global $wpdb; echo $wpdb->get_var("SELECT CURRENT_USER()");'` prints `wordpress@%`.
+**Rollback:** revert the commit and push; the old version connects as root again (root's
+password is unchanged). The extra account is harmless and can stay.
+
 ### OpenLiteSpeed, non-root deploy, renamed containers (first deploy after 1.0.0)
 **Applies to:** any site deployed from the 1.0.0 template that takes this version. This repo
 itself deploys nowhere (no `DEPLOY_HOST`), so for the template it is informational.

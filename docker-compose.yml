@@ -5,8 +5,8 @@
 # the ports from another project. Production's restart: unless-stopped lives in
 # docker-compose.production.yml, on every service.
 #
-# MYSQL_ROOT_PASSWORD comes from .env and is never committed: ./dev.sh up (dev.bat up)
-# generates it locally, scripts/setup-server.sh on a server.
+# MYSQL_ROOT_PASSWORD and WORDPRESS_DB_PASSWORD come from .env and are never committed:
+# ./dev.sh up (dev.bat up) generates them locally, scripts/setup-server.sh on a server.
 services:
   # OpenLiteSpeed + lsphp with WordPress — one container that serves HTTP itself. It listens on
   # 8080 inside the container too, so WordPress's calls to its own address
@@ -23,8 +23,10 @@ services:
     environment:
       WORDPRESS_DB_HOST: mysql
       WORDPRESS_DB_NAME: wordpress
-      WORDPRESS_DB_USER: root
-      WORDPRESS_DB_PASSWORD: ${MYSQL_ROOT_PASSWORD:?set MYSQL_ROOT_PASSWORD in .env - ./dev.sh up generates it}
+      # WordPress's own account, limited to the `wordpress` database -- never root, so an SQL
+      # injection in a plugin cannot reach the rest of the server (scripts/ensure-db-user.sh).
+      WORDPRESS_DB_USER: ${WORDPRESS_DB_USER:-wordpress}
+      WORDPRESS_DB_PASSWORD: ${WORDPRESS_DB_PASSWORD:?set WORDPRESS_DB_PASSWORD in .env - ./dev.sh up generates it}
       WORDPRESS_DEBUG: "true"
       # Written into wp-config.php at every container start (docker/openlitespeed/) —
       # change it here and restart; never edit wp-config.php itself.
@@ -67,6 +69,10 @@ services:
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?set MYSQL_ROOT_PASSWORD in .env - ./dev.sh up generates it}
       MYSQL_DATABASE: wordpress
+      # WordPress's account: the image creates it on an empty volume with rights on
+      # MYSQL_DATABASE only; scripts/ensure-db-user.sh does the same on an existing one.
+      MYSQL_USER: ${WORDPRESS_DB_USER:-wordpress}
+      MYSQL_PASSWORD: ${WORDPRESS_DB_PASSWORD:?set WORDPRESS_DB_PASSWORD in .env - ./dev.sh up generates it}
     ports:
       # Loopback only (the short form would put the database on the network), and never 3306,
       # which a MySQL installed on the host may take back at any update.

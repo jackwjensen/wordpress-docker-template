@@ -24,11 +24,13 @@ type: reference
 - `tests/smoke.sh` — end-to-end: build + up, then assert `Server: LiteSpeed` on :8080 and :80;
   OpenLiteSpeed and lsphp running as `www-data`, the root filesystem read-only, `wp` the pinned
   WP-CLI; the upload limit (CLI and lsphp); `X-LSCACHE` + a real `X-LiteSpeed-Cache: hit`; a
-  WP-CLI install against MySQL; a removed, a NEW and an EDITED `.htaccess` each applied (the
+  WP-CLI install against MySQL, connected as WordPress's own `wordpress` account with rights on
+  its database only, and `scripts/ensure-db-user.sh` recreating that account (twice, idempotent)
+  after it is dropped; a removed, a NEW and an EDITED `.htaccess` each applied (the
   restart watcher — the docroot is first served with no `.htaccess`, else a server without the
   watcher passes too); salts + an imported table prefix surviving a restart;
   `WORDPRESS_DEBUG=false` → off; and core upgraded from the image but never downgraded. It
-  generates a throwaway `MYSQL_ROOT_PASSWORD` per run. Runs as Compose project `wordpress-smoke` with no published ports (probes inside
+  generates throwaway `MYSQL_ROOT_PASSWORD` and `WORDPRESS_DB_PASSWORD` values per run. Runs as Compose project `wordpress-smoke` with no published ports (probes inside
   the container via `COMPOSE_PROJECT_NAME`/`COMPOSE_FILE`), so it never deletes the dev stack's
   volumes and never needs host port 8080 — safe to run locally while another project holds 8080.
 - `tests/healthcheck.test.sh` — proves `scripts/healthcheck.sh` fails when WordPress is not
@@ -84,6 +86,7 @@ wordpress-docker-template → Package settings) for anonymous pulls.
 | `config/uploads.ini` | PHP upload limits (256M) |
 | `scripts/setup-server.sh` | One-time server setup (clones, creates .env, builds + starts containers, fixes permissions) |
 | `scripts/import-duplicator.sh` | Copies Duplicator files into the container |
+| `scripts/ensure-db-user.sh` | Gives WordPress its own MySQL account, limited to its database (runs inside the mysql container) |
 | `scripts/sync-db-from-prod.sh`, `.bat` | Pull the production DB to local (bash / Windows cmd) |
 | `scripts/healthcheck.sh` | Shared HTTP health probe (CI, deploy, setup) |
 | `tests/smoke.sh`, `tests/healthcheck.test.sh` | End-to-end smoke test; health-check regression test |

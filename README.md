@@ -193,7 +193,8 @@ Keep `WP_CACHE` true.
 (`dev.bat` provides the same commands on Windows.)
 
 Local ports: <http://localhost:8080> for the site and `127.0.0.1:3307` for MySQL
-(user `root`, password: `MYSQL_ROOT_PASSWORD` in your `.env`). The stack has no
+(WordPress's own account: user `wordpress`, password `WORDPRESS_DB_PASSWORD` in your
+`.env`; admin work as `root` with `MYSQL_ROOT_PASSWORD`). The stack has no
 restart policy, so it stays down after a Docker Desktop restart until you run
 `dev.sh up`.
 
@@ -220,7 +221,7 @@ bash tests/smoke.sh                          # builds the image + brings up the 
 `tests/smoke.sh` asserts that OpenLiteSpeed serves HTTP, that nothing runs as root
 and the root filesystem is read-only, that the baked-in `upload_max_filesize` is
 active, that LiteSpeed's page cache answers a cacheable page with a hit, that
-WordPress installs against MySQL, that permalinks work through `.htaccess` and an
+WordPress installs against MySQL as its own limited account (never root), that permalinks work through `.htaccess` and an
 edited `.htaccess` is applied, that a restart keeps the secret keys and table
 prefix, and that core is upgraded from a newer image but never downgraded. It runs as its own
 Compose project (`wordpress-smoke`) with no published ports, so it never touches
@@ -287,8 +288,8 @@ build-provenance attestation, and drafts release notes.
    `scripts/import-duplicator.sh installer.php <archive.zip>`.
 4. Open `https://example.com/installer.php` and complete the wizard:
    - **DB Host**: `mysql` (NOT `localhost` — containers use Docker DNS)
-   - **DB Name**: `wordpress` · **DB User**: `root`
-   - **DB Password**: from `MYSQL_ROOT_PASSWORD` in the server's `.env`
+   - **DB Name**: `wordpress` · **DB User**: `wordpress` (never `root`)
+   - **DB Password**: from `WORDPRESS_DB_PASSWORD` in the server's `.env`
 
    Duplicator writes its own `wp-config.php`; the container rewrites it at the
    next start, keeping the secret keys and the imported table prefix. Then save

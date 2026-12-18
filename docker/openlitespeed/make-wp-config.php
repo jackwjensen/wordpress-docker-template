@@ -65,13 +65,19 @@ $table_prefix   = env( 'WORDPRESS_TABLE_PREFIX', '' ) ?: ( preg_match( $prefix_p
 // (The official image treats ANY non-empty value as true — WORDPRESS_DEBUG=false included.)
 $debug = filter_var( env( 'WORDPRESS_DEBUG', '' ), FILTER_VALIDATE_BOOLEAN );
 
+// WordPress's own database account (docker-compose.yml, scripts/ensure-db-user.sh). No default:
+// the official image's default was root, and a missing setting must stop the start rather than
+// quietly hand WordPress the whole database server.
+$db_user = env( 'WORDPRESS_DB_USER', '' );
+must( '' !== $db_user, 'find WORDPRESS_DB_USER (set it in .env)' );
+
 $lit = static fn( string $value ): string => var_export( $value, true );
 
 $config  = "<?php\n";
 $config .= "// GENERATED at container start by docker/openlitespeed/make-wp-config.php from the compose files.\n";
 $config .= "// Do not edit — change the WORDPRESS_* variables and restart the container instead.\n\n";
 $config .= 'define( \'DB_NAME\', ' . $lit( env( 'WORDPRESS_DB_NAME', 'wordpress' ) ) . " );\n";
-$config .= 'define( \'DB_USER\', ' . $lit( env( 'WORDPRESS_DB_USER', 'root' ) ) . " );\n";
+$config .= 'define( \'DB_USER\', ' . $lit( $db_user ) . " );\n";
 $config .= 'define( \'DB_PASSWORD\', ' . $lit( env( 'WORDPRESS_DB_PASSWORD', '' ) ) . " );\n";
 $config .= 'define( \'DB_HOST\', ' . $lit( env( 'WORDPRESS_DB_HOST', 'mysql' ) ) . " );\n";
 $config .= 'define( \'DB_CHARSET\', ' . $lit( env( 'WORDPRESS_DB_CHARSET', 'utf8mb4' ) ) . " );\n";

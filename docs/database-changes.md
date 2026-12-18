@@ -43,6 +43,21 @@ global $wpdb;
 - **Polylang needs `$_SERVER['HTTP_HOST']`** — without it Polylang throws a fatal error, so set
   it before `require wp-load.php`.
 
+## WordPress's own database account
+
+WordPress connects as `WORDPRESS_DB_USER` (default `wordpress`), whose rights cover the
+`wordpress` database only — never as root. The mysql image creates the account on an empty
+volume; on an existing one, `scripts/ensure-db-user.sh` creates it and re-applies the password
+from `.env`. It runs inside the mysql container, which already holds every value it needs:
+
+```bash
+docker compose exec -T mysql sh -s < scripts/ensure-db-user.sh
+```
+
+`dev.sh up`, `scripts/setup-server.sh` and the deploy run it for you. A site that predates the
+account needs `WORDPRESS_DB_USER` and `WORDPRESS_DB_PASSWORD` in its `.env` first
+(`PUBLISH_NOTES.md` has the steps).
+
 ## Copy the production DB by hand (Windows)
 
 If the sync scripts don't work (SSH passphrase prompts, no bash), do it step by step. Each

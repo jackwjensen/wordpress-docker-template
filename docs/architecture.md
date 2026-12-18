@@ -149,6 +149,13 @@ privilege. **Why the fingerprint is ECDSA:** `appleboy/ssh-action` runs a Go SSH
 negotiates ECDSA where OpenSSH prefers ed25519; pinning the ed25519 value fails with a
 mismatch that names no algorithm. Both rules: `.claude/rules/publishing.md`.
 
-**The database password** lives only in `.env`: `scripts/setup-server.sh` writes it on a server,
-`dev.sh`/`dev.bat` generate it locally. The compose files refuse to start without it, and scripts
-run the mysql client inside the mysql container, which already holds it.
+**The database passwords** live only in `.env`: `scripts/setup-server.sh` writes them on a server,
+`dev.sh`/`dev.bat` generate them locally. The compose files refuse to start without them, and
+scripts run the mysql client inside the mysql container, which already holds them.
+
+**WordPress has its own database account, never root** (`WORDPRESS_DB_USER`, default
+`wordpress`, with rights on the `wordpress` database only), so an SQL injection in any plugin
+reaches one database instead of the whole server. The mysql image creates the account on an
+empty volume; `scripts/ensure-db-user.sh` creates it on an older one and re-applies the password,
+and `dev.sh up`, `setup-server.sh` and the deploy (after the recreate, before the health check)
+run it.

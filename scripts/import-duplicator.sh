@@ -11,8 +11,8 @@
 # - In the Duplicator wizard, use these DB settings:
 #     Host: mysql        (NOT localhost — containers use Docker DNS)
 #     Name: wordpress
-#     User: root
-#     Password: (from .env → MYSQL_ROOT_PASSWORD)
+#     User: wordpress    (WordPress's own account, from .env → WORDPRESS_DB_USER — never root)
+#     Password: (from .env → WORDPRESS_DB_PASSWORD)
 # - Duplicator writes its own wp-config.php. The container rewrites it from the compose
 #   files at every start, keeping the secret keys and the imported site's table prefix
 #   (docker/openlitespeed/make-wp-config.php) — anything else Duplicator put there is
@@ -63,9 +63,9 @@ echo ""
 echo "Database settings for Duplicator:"
 echo "  Host:     mysql    (NOT localhost)"
 echo "  Name:     wordpress"
-echo "  User:     root"
-echo "  Password: see MYSQL_ROOT_PASSWORD in $(pwd)/.env"
-echo "            (e.g. grep MYSQL_ROOT_PASSWORD .env)"
+echo "  User:     wordpress  (WORDPRESS_DB_USER in $(pwd)/.env — never root)"
+echo "  Password: see WORDPRESS_DB_PASSWORD in $(pwd)/.env"
+echo "            (e.g. grep WORDPRESS_DB_PASSWORD .env)"
 echo ""
 echo "After the import:"
 echo "  1. Write the permalink rules (the container applies them within seconds):"
