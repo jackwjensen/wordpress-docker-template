@@ -10,7 +10,8 @@ type: reference
 `.github/workflows/ci.yml` runs on every push and pull request:
 
 - **lint**: ShellCheck (scripts, `dev.sh`, tests, `docker/openlitespeed/*.sh`), Hadolint
-  (`Dockerfile`), `docker compose config` validation (base + production merge), actionlint, the
+  (`Dockerfile`), `docker compose config` validation (base + production merge), actionlint
+  (`.github/actionlint.yaml` declares the `ubuntu-26.04` runner label it does not know yet), the
   health-check regression test, then the engineering-standards steps: PHP syntax check, the
   pack's scanner tests and `engineering_standards/verify.py --strict`.
 - **build-and-smoke**: builds the image and runs `tests/smoke.sh`.
@@ -90,6 +91,7 @@ wordpress-docker-template → Package settings) for anonymous pulls.
 | `.env.example` | Template for `.env` |
 | `.github/workflows/ci.yml` | Checks on every push/PR, then the deploy on `master` |
 | `.github/workflows/release.yml` | Tag `v*` → GHCR + GitHub Release |
+| `.github/actionlint.yaml` | Declares the `ubuntu-26.04` label actionlint 1.7.12 does not know |
 | `config/uploads.ini` | PHP upload limits (256M) |
 | `scripts/setup-server.sh` | One-time server setup (deploy user, clone, .env, build + start, WordPress install with a generated admin password) |
 | `scripts/import-duplicator.sh` | Copies Duplicator files into the container; `--cleanup` removes them again |

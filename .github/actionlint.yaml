@@ -1,0 +1,8 @@
+# actionlint's built-in list of GitHub-hosted runner labels predates ubuntu-26.04: its newest
+# release (1.7.12, 2026-03) rejects the label although GitHub runs jobs on it (this repo's own
+# runs did, 2026-12-19). The workflows pin ubuntu-26.04, the server's release, per the
+# engineering-standards `runner-image` rule. Remove this file once an actionlint release knows
+# the label.
+self-hosted-runner:
+  labels:
+    - ubuntu-26.04
