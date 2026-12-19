@@ -162,6 +162,19 @@ def test_declarations_are_not_weakenings() -> None:
     assert collect_tuning({"docsRouteInventories": [{"file": "x", "pattern": "y"}]}) == ()
 
 
+def test_raising_the_gate_timeout_without_a_reason_is_refused() -> None:
+    """A longer leash on the hang guard is a weakening like any other: it may be right
+    (sourcetext.ai's suite builds a three-corpus site), and it says why, where the summary
+    prints it."""
+    message = refusal({"gateTimeoutSeconds": 1800})
+    assert message, "raising the gate timeout with no stated reason must be refused"
+    assert "gateTimeoutSeconds" in message
+
+
+def test_lowering_the_gate_timeout_is_a_tightening() -> None:
+    assert collect_tuning({"gateTimeoutSeconds": 300}) == ()
+
+
 def test_the_summary_names_the_tuning() -> None:
     """End to end: a relaxed repo must not print the same thing an honest one prints."""
     limits = PACK_DIRECTORY / "check-source-limits.py"

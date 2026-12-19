@@ -36,6 +36,10 @@ from typing import TextIO
 from standards_checks import CheckConfig, Violation
 from standards_versions import PACK_VERSION
 
+# The scanner's baseline: grandfathered findings, written by --write-baseline and read by every
+# scan. One name for every module that asks whether a repo carries recorded debt.
+BASELINE_FILE = ".standards-baseline.json"
+
 # ESLint keeps its own ratchet, in its own file, in its own format. It is a baseline by every
 # meaning of the word -- existing violations recorded so the gate goes green -- and nothing in
 # this pack used to mention it.
@@ -272,6 +276,10 @@ def write_baseline_file(
         )
         + "\n",
         encoding="utf-8",
+        # LF explicitly: text mode would translate every `\n` to `\r\n` on Windows, and this
+        # file is written into a consumer repo and committed there. See the writer note in
+        # standards_deps_record.save_record -- the pack's other writer of a committed file.
+        newline="\n",
     )
     print(
         f"check-source-limits: baselined {len(oversized)} oversized file(s) "

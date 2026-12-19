@@ -15,7 +15,6 @@ Source of truth: engineering-standards/engineering_standards/standards_symbols.p
 from __future__ import annotations
 
 import json
-import os
 import re
 import subprocess
 from pathlib import Path
@@ -30,6 +29,7 @@ from standards_markdown import (
     read_lines,
 )
 from standards_scope import should_check
+from standards_tree import walk_repository
 
 # The character set a checkable token may use at all. Anything outside it (globs, shell
 # fragments, spaces, leading dots) is prose in a costume this rule does not judge.
@@ -71,21 +71,115 @@ def _token_is_known(
                 or _resolves_under_a_package(normalised, relative_paths)
                 or _resolves_as_migration(normalised, relative_paths)
                 or _resolves_as_qualified_symbol(normalised, relative_paths, source_texts)
+                # The corpus test, which this branch was missing -- see _named_in_source.
+                or _named_in_source(normalised, source_texts)
             )
-        # A bare filename is known if the tree contains it -- OR if the
-        # source names it as a string. `manage.py` in a repo with no
-        # Django is still correct prose when the detection code itself
-        # says "manage.py"; the docs repeat the source, not a ghost.
-        return normalised in filenames or any(normalised in text for text in source_texts)
+        # A bare filename is known if the tree contains it -- OR if the source names it.
+        return (
+            normalised in filenames
+            or _named_in_source(normalised, source_texts)
+            or _resolves_as_member(normalised, relative_paths, repo_root)
+        )
 
     if (
         IDENTIFIER.match(token)
         and len(token) >= MIN_SYMBOL_LENGTH
         and ("_" in token or not (token.islower() or token.isupper()))
     ):
-        return token in command_names or any(token in text for text in source_texts)
+        return (
+            token in command_names or _named_in_source(token, source_texts) or _names_a_migration_file(token, filenames)
+        )
 
     return None
+
+
+def _named_in_source(token: str, source_texts: list[str]) -> bool:
+    """Whether some source file in the corpus names this token as a string.
+
+    THE CORPUS TEST, and it answers every branch above because the argument for it never
+    depended on the token's shape: `manage.py` in a repo with no Django is still correct prose
+    when the detection code itself says "manage.py" -- the docs repeat the source, not a ghost.
+
+    IT WAS MISSING FROM THE SLASHED BRANCH, which is the one place that argument was written
+    down and then not applied. That branch asked only whether the token resolves to a FILE
+    (the index, the filesystem, a package root, a migration) plus the one
+    module-path-and-member case, so a slashed name the source holds purely as a string was
+    reported as absent -- while the identical name without a slash passed. Found 2026-11-21 on
+    `openresty/openresty` and `jc21/nginx-proxy-manager`, both literals in
+    standards_advisories.py's advisory table, both reported against docs/advisories.md as
+    existing "nowhere in this repository's source". A finding that asserts the opposite of the
+    truth is worse than no finding: the reader's first move is to grep, find it, and stop
+    trusting the rule.
+
+    CONFIRMED ON A CONSUMER. allegro-it-services carried three `docs-stale-symbol` exemptions
+    written only to silence this gap; once it pulled the fix the names resolved on their own
+    and all three were deleted, with its whole-tree scan still clean. That is the shape worth
+    watching for in any rule here: an exemption that states no judgement, only that the
+    detector was wrong.
+
+    WHAT THIS GIVES UP, deliberately. A path that WAS renamed but whose old spelling survives
+    in some string -- a stale comment, a fixture, a config default -- now goes unreported here.
+    That is the right trade twice over: the docs are accurately quoting what the source still
+    says, so the prose is not the defect, and a stale path inside the source is a different
+    defect for a rule that reads source rather than one that reads docs. The alternative is
+    the state this rule was in, where being accurate about an external product name was a
+    finding.
+
+    One function rather than the expression written out at each call site, because a corpus
+    test that differed between branches is exactly how the gap arose.
+    """
+    return any(token in text for text in source_texts)
+
+
+# `20261030215207_RegistrationsShowTheirOwnPrice.cs`, `0007_add_field.py`: a number, an
+# underscore, the migration's name, a source extension.
+MIGRATION_FILENAME = re.compile(r"^\d+_(?P<name>[A-Za-z_][A-Za-z0-9_]*)\.(?:cs|py|php|ts|js)$")
+
+# `Registration.Kind`: a type, then one member. Both halves identifiers, the type
+# capitalised the way a type is.
+MEMBER_ACCESS = re.compile(r"^(?P<type>[A-Z][A-Za-z0-9_]*)\.(?P<member>[A-Za-z_][A-Za-z0-9_]*)$")
+
+
+def _names_a_migration_file(token: str, filenames: set[str]) -> bool:
+    """Whether `RegistrationsShowTheirOwnPrice` is a migration this tree still carries.
+
+    An EF Core migration is cited by its class name, and that name is written only in the
+    migration's own file -- which the source corpus leaves out as generated code, so every
+    accurately cited migration read as stale (eight of them on InvoTrack, 2026-11-17). The
+    file NAME is the evidence instead: a squashed or deleted migration has no file, so its
+    name still fires. Narrow on purpose: only the `<number>_<name>` shape both EF Core and
+    Django give a migration, never any file's stem, which would let `utils` resolve anything.
+    """
+    return any(
+        (match := MIGRATION_FILENAME.match(name)) is not None and match.group("name") == token for name in filenames
+    )
+
+
+def _resolves_as_member(normalised: str, relative_paths: set[str], repo_root: Path) -> bool:
+    """Whether `Registration.Kind` names a member the type's own file declares.
+
+    A member with a short name (`Kind`, `Email`, `Next`) looks like a file extension, so the
+    token was judged as a filename and fired every time. The relief asks the file named
+    after the type -- `Registration.cs` -- whether it contains the member as a whole word, so
+    renaming the member on that type is still caught. A member the type inherits from a
+    framework base is not declared there and still fires; say so with a line marker.
+    """
+    match = MEMBER_ACCESS.match(normalised)
+    if match is None:
+        return False
+    member = re.compile(rf"\b{re.escape(match.group('member'))}\b")
+    type_files = {f"{match.group('type')}{suffix}" for suffix in SOURCE_SUFFIXES}
+    for relative in relative_paths:
+        if relative.rsplit("/", 1)[-1] not in type_files:
+            continue
+        try:
+            text = (repo_root / relative).read_text(encoding="utf-8", errors="replace")
+        except OSError as error:
+            warn_unreadable(repo_root / relative, error, "docs-stale-symbol may report a false finding")
+            continue
+        if member.search(text):
+            return True
+    return False
 
 
 class _Lookups:
@@ -235,7 +329,7 @@ def _resolves_as_qualified_symbol(normalised: str, relative_paths: set[str], sou
     module_exists = _resolves_under_a_package(module, relative_paths) or any(
         path.endswith(f"/{module}.py") or f"/{module}/" in path for path in relative_paths
     )
-    return module_exists and any(member in text for text in source_texts)
+    return module_exists and _named_in_source(member, source_texts)
 
 
 def _version_controlled_paths(repo_root: Path) -> Optional[list[str]]:
@@ -347,7 +441,7 @@ def _inventory_from_walk(repo_root: Path, config: CheckConfig) -> tuple[set[str]
     relative_paths: set[str] = set()
     command_names: set[str] = set()
 
-    for directory, subdirectories, names in os.walk(repo_root):
+    for directory, subdirectories, names in walk_repository(repo_root):
         subdirectories[:] = [name for name in subdirectories if name not in SKIP_DIRECTORIES]
         base = Path(directory)
         for name in subdirectories:

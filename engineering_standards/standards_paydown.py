@@ -45,6 +45,7 @@ import json
 import sys
 from pathlib import Path
 
+from standards_baseline import BASELINE_FILE
 from standards_core import Violation, warn_unreadable
 from standards_exemptions import file_length_exemption
 
@@ -55,7 +56,8 @@ from standards_exemptions import file_length_exemption
 # character. A quoted path does not resolve, so `absolute.is_file()` was false and the file
 # dropped silently out of the pay-down check -- in an estate whose filenames carry æ, ø and å.
 # Found in the B3D pack on 2026-09-04, copied here 2026-09-05.
-from standards_git import _paths_from_nul_list, _run_git
+from standards_git import _paths_from_nul_list, _run_git, trunk_ref
+from standards_pack_identity import PACK_DIRECTORY
 
 PAYDOWN_RULE = "paydown-required"
 STALE_RULE = "baseline-stale"
@@ -190,3 +192,25 @@ def check_paydown(
             )
 
     return findings
+
+
+def paydown_gap(root: Path) -> str | None:
+    """Why the CI stage could not run the pay-down check here, or None when it ran.
+
+    For the CI stage only (verify.py asks it there): at push an unresolvable trunk is ordinary,
+    a repo before its first push. In CI it means a shallow checkout or a missing remote -- a
+    setup fault that used to drop the pay-down check without a word, so a branch could reach
+    master owing a pay-down. Only a repo carrying the scanner is asked; without it there is no
+    pay-down to run.
+    """
+    if not (root / PACK_DIRECTORY / "check-source-limits.py").is_file() or trunk_ref(root) is not None:
+        return None
+    return (
+        "the pay-down check did not run: no trunk resolves here (origin/master, origin/main or an "
+        "upstream) -- a shallow checkout (`fetch-depth: 0` missing) or no remote"
+    )
+
+
+def has_baseline(root: Path) -> bool:
+    """Whether the repo carries recorded debt -- the only case a missing pay-down can hide."""
+    return (root / BASELINE_FILE).is_file()

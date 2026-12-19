@@ -23,6 +23,7 @@ from pathlib import Path
 
 import pytest
 from standards_gates import (
+    DEFAULT_GATE_TIMEOUT_SECONDS,
     Gate,
     Outcome,
     Stage,
@@ -61,24 +62,6 @@ def test_commit_stage_scopes_the_scanner_to_the_staged_files(tmp_path: Path) -> 
 
     assert len(commit_gates) == 1
     assert "--staged" in commit_gates[0].command
-
-
-def test_the_dependency_gate_runs_at_push_and_only_where_adopted(tmp_path: Path) -> None:
-    """It needs the network, so never at commit; and it blocks, so never in a repo that has not
-    opted in -- a pack sync must not start refusing pushes in a repo nobody converted to pins."""
-    repo = make_repo(tmp_path, **{"engineering_standards__deps.py": ""})
-    assert "dependencies" not in gate_names(repo, Stage.PUSH)
-
-    (repo / ".standards-dependencies.json").write_text('{"format": 1, "dependencies": {}}', encoding="utf-8")
-    assert "dependencies" in gate_names(repo, Stage.PUSH)
-    assert "dependencies" not in gate_names(repo, Stage.COMMIT)
-
-
-def test_push_stage_scans_the_whole_tree(tmp_path: Path) -> None:
-    repo = make_repo(tmp_path)
-    push_gates = build_gates(repo, Stage.PUSH)
-
-    assert "--staged" not in push_gates[0].command
 
 
 def test_the_expensive_gates_never_run_at_commit(tmp_path: Path) -> None:
@@ -146,6 +129,41 @@ def test_a_repo_with_no_scanner_gets_no_gates(tmp_path: Path) -> None:
 
 
 # --------------------------------------------------------------------------------------
+# The hang guard: per-repo, stamped once, enforced for real
+# --------------------------------------------------------------------------------------
+
+
+def test_a_declared_timeout_reaches_every_gate(tmp_path: Path) -> None:
+    """`gateTimeoutSeconds` is stamped in build_gates, the one door every caller uses, so a
+    repo whose honest suite outgrows the default tunes ONE key rather than one call site per
+    gate. (The reason the weakening owes is the scanner's to collect, not this builder's.)"""
+    repo = make_repo(tmp_path, **{"pyproject.toml": "[tool.ruff]\n[tool.pytest.ini_options]\n"})
+    (repo / ".standards.json").write_text('{"gateTimeoutSeconds": 1800}', encoding="utf-8")
+
+    gates = build_gates(repo, Stage.PUSH)
+    assert gates, "the fixture must produce gates for the stamp to be observable"
+    assert all(gate.timeout_seconds == 1800 for gate in gates)
+
+
+def test_an_undeclared_timeout_is_the_default(tmp_path: Path) -> None:
+    repo = make_repo(tmp_path)
+    assert all(gate.timeout_seconds == DEFAULT_GATE_TIMEOUT_SECONDS for gate in build_gates(repo, Stage.PUSH))
+
+
+def test_a_gate_that_outlives_its_timeout_fails_and_names_the_knob(tmp_path: Path) -> None:
+    """Driven end to end with a real sleeping process, because the timeout is enforced by
+    subprocess.run, not by our code -- a test that mocked it would pin the mock. The detail
+    names `gateTimeoutSeconds` so an honestly slow suite gets tuned deliberately instead of
+    re-pushed on hope (three sourcetext.ai pushes, 2026-11-11)."""
+    command = [sys.executable, "-c", "import time; time.sleep(30)"]
+    result = run_gate(Gate("slow", command, tmp_path, timeout_seconds=1))
+
+    assert result.outcome is Outcome.FAILED
+    assert "timed out after 1s" in result.detail
+    assert "gateTimeoutSeconds" in result.detail
+
+
+# --------------------------------------------------------------------------------------
 # run_gate outcomes, against real processes
 # --------------------------------------------------------------------------------------
 
@@ -154,6 +172,24 @@ def test_a_clean_command_passes(tmp_path: Path) -> None:
     result = run_gate(Gate("ok", [sys.executable, "-c", "pass"], tmp_path))
     assert result.outcome is Outcome.PASSED
     assert not result.is_failure
+
+
+def test_a_gate_does_not_see_the_hook_s_git_dir(tmp_path: Path, monkeypatch) -> None:
+    """The gate subprocess must not be pinned to the pushing repository (standards_git)."""
+    monkeypatch.setenv("GIT_DIR", str(tmp_path / "not-a-repo"))
+    command = [sys.executable, "-c", "import os, sys; sys.exit(1 if 'GIT_DIR' in os.environ else 0)"]
+    assert run_gate(Gate("env", command, tmp_path)).outcome is Outcome.PASSED
+
+
+def test_run_gate_records_duration(tmp_path: Path) -> None:
+    result = run_gate(Gate("slowish", [sys.executable, "-c", "import time; time.sleep(0.2)"], tmp_path))
+    assert result.seconds >= 0.2
+
+
+def test_a_skipped_gate_records_the_time_it_spent(tmp_path: Path) -> None:
+    result = run_gate(Gate("absent", ["standards-no-such-binary-xyz"], tmp_path))
+    assert result.outcome is Outcome.SKIPPED
+    assert result.seconds > 0.0
 
 
 def test_a_nonzero_exit_fails(tmp_path: Path) -> None:

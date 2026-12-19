@@ -32,8 +32,9 @@ type: reference
   the XML-RPC endpoint, plugins' private folders and `wp-content` logs, no symlink out of the docroot,
   while an ordinary upload and page still serve; a removed, a NEW and an EDITED `.htaccess` each applied (the
   restart watcher — the docroot is first served with no `.htaccess`, else a server without the
-  watcher passes too); salts + an imported table prefix surviving a restart;
-  `WORDPRESS_DEBUG=false` → off, the dev debug log outside the docroot; and core restored
+  watcher passes too); the generated `wp-config.php` (`tests/make-wp-config.test.sh`, which
+  `smoke.sh` sources once WordPress is installed): salts + an imported table prefix surviving a
+  restart, `WORDPRESS_DEBUG=false` → off, the dev debug log outside the docroot; and core restored
   (a changed core file at the image's version), upgraded from the image, never downgraded. It
   generates throwaway `MYSQL_ROOT_PASSWORD` and `WORDPRESS_DB_PASSWORD` values per run. Runs as Compose project `wordpress-smoke` with no published ports (probes inside
   the container via `COMPOSE_PROJECT_NAME`/`COMPOSE_FILE`), so it never deletes the dev stack's
@@ -95,6 +96,6 @@ wordpress-docker-template → Package settings) for anonymous pulls.
 | `scripts/ensure-db-user.sh` | Gives WordPress its own MySQL account, limited to its database (runs inside the mysql container) |
 | `scripts/sync-db-from-prod.sh`, `.bat` | Pull the production DB to local (bash / Windows cmd) |
 | `scripts/healthcheck.sh` | Shared HTTP health probe (CI, deploy, setup) |
-| `tests/smoke.sh`, `tests/healthcheck.test.sh` | End-to-end smoke test; health-check regression test |
+| `tests/smoke.sh`, `tests/make-wp-config.test.sh`, `tests/healthcheck.test.sh` | End-to-end smoke test, with the generated wp-config.php's cases in their own file; health-check regression test |
 | `dev.bat` / `dev.sh` | Local development helpers |
 | `PUBLISH_NOTES.md` | Deploy-time hazards for the next push |

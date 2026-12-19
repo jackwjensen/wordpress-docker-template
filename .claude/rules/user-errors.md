@@ -5,7 +5,7 @@ paths: ["**/*.cs", "**/*.razor", "**/*.py", "**/*.php", "**/*.ts", "**/*.tsx", "
 
 # What the user is told when something fails
 
-Reasoning and the incident: [docs/user-errors.md](../../docs/user-errors.md). The mechanical
+Reasoning and the incident: [engineering-standards/docs/user-errors.md](https://github.com/jackwjensen/engineering-standards/blob/master/docs/user-errors.md). The mechanical
 half is `technical-error-shown` (C#/Razor, Python, PHP, TypeScript/JavaScript): an exception's
 own text, a stack trace, or a bare status code reaching output a user reads. Not restated here.
 

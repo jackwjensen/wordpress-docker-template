@@ -14,12 +14,12 @@ ONE PATH FOR PEOPLE AND FOR CLAUDE (plan 2026-10-02, decision 9). These are plai
 `/update-deps` skill calls exactly them and has no route of its own, so whatever a person can do
 at a terminal is what the AI does, and the gate cannot tell -- and need not care -- who typed.
 
-THE GATE BLOCKS (decision 2). Every pinned dependency is compared with its registry at push,
-through a one-hour per-machine cache; a newer release no decision covers stops the push until
-somebody has looked at it. The escape hatch is `record ... defer`, always dated and never longer
+THE GATE BLOCKS (decision 2). Every pinned dependency is compared with its registry in CI
+(verify's CI stage, not push since 2026-11-17), through a one-hour per-machine cache; a newer
+release no decision covers stops the deploy until somebody has looked at it. The escape hatch is `record ... defer`, always dated and never longer
 than 30 days. A deferral or a rejection is a HUMAN decision: Claude proposes one, never records
-it. An unreachable registry warns on a developer machine and fails in CI (`--ci`, or the `CI`
-variable every CI service sets), where CI is the backstop.
+it. An unreachable registry warns on a developer machine and fails in CI (`--ci`, which verify's
+CI stage always passes, or the `CI` variable every CI service sets), where CI is the backstop.
 
 `<name>` is a package name (`ruff`) or, where two ecosystems share a name, `ecosystem:name`
 (`pypi:ruff`, `nuget:xunit`, `docker:mysql`, `github-action:actions/checkout`).
@@ -41,7 +41,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from standards_deps_cache import add_note, notes_for  # noqa: E402  (path must be set before the import)
 from standards_deps_declared import Dependency, declared_dependencies  # noqa: E402  (same reason)
+from standards_deps_installable import installable  # noqa: E402  (same reason)
 from standards_deps_lifecycle import lifecycle, product_for  # noqa: E402  (same reason)
+from standards_deps_pnpm import ReleaseAgeGuard, release_age_guard  # noqa: E402  (same reason)
 from standards_deps_record import (  # noqa: E402  (same reason)
     DEFERRED,
     REJECTED,
@@ -55,7 +57,14 @@ from standards_deps_record import (  # noqa: E402  (same reason)
     save_record,
 )
 from standards_deps_registry import Fetch, NotFound, http_fetch, lookup  # noqa: E402  (same reason)
-from standards_deps_verdict import CURRENT, UNREACHABLE, Verdict, display, judge  # noqa: E402  (same reason)
+from standards_deps_verdict import (  # noqa: E402  (same reason)
+    CURRENT,
+    UNREACHABLE,
+    Verdict,
+    display,
+    judge,
+    with_waiting,
+)
 from standards_gate_outcomes import NOTICE_PREFIX  # noqa: E402  (same reason)
 from standards_git import repository_root  # noqa: E402  (same reason)
 
@@ -63,8 +72,25 @@ COMMAND = "python engineering_standards/deps.py"
 ACTIONS = {"updated": UPDATED, "defer": DEFERRED, "reject": REJECTED}
 
 
+def now() -> datetime:
+    return datetime.now(UTC)
+
+
 def today() -> date:
-    return datetime.now(UTC).date()
+    return now().date()
+
+
+def install_guard(root: Path) -> ReleaseAgeGuard | None:
+    """The package manager's release-age guard, or None. A configuration the gate cannot read is
+    said out loud and treated as no guard -- the gate then blocks where pnpm might not, never the
+    other way round."""
+    try:
+        return release_age_guard(root)
+    except (OSError, ValueError) as error:
+        print(
+            f"warning: pnpm's release-age settings could not be read ({error}); judging without them", file=sys.stderr
+        )
+        return None
 
 
 def parse_arguments(argv: list[str]) -> argparse.Namespace:
@@ -104,8 +130,9 @@ def _sites(dependencies: list[Dependency]) -> str:
     return ", ".join(f"{dependency.path.as_posix()}:{dependency.line}" for dependency in dependencies)
 
 
-def verdict_for(dependency: Dependency, record: dict, fetch: Fetch) -> Verdict:
-    """Releases from the registry, the line's support dates from endoflife.date, then the judgement.
+def verdict_for(dependency: Dependency, record: dict, fetch: Fetch, guard: ReleaseAgeGuard | None) -> Verdict:
+    """Releases from the registry, cut to those the repo can install today, the line's support
+    dates from endoflife.date, then the judgement.
 
     A lifecycle that cannot be fetched is UNREACHABLE, never quietly "no lifecycle": falling back
     would judge a database by the package rule and could call a dying line healthy.
@@ -120,7 +147,8 @@ def verdict_for(dependency: Dependency, record: dict, fetch: Fetch) -> Verdict:
             # standards: technical-error-shown exempt -- read by the developer running the gate,
             # for whom the network or parse error IS the actionable detail; no end user sees it.
             lifecycle_error = f"{product}: {error}"
-    return judge(dependency, lookup(dependency, fetch), cycles, record, today(), lifecycle_error)
+    answer, waiting = installable(dependency, lookup(dependency, fetch), guard, now())
+    return with_waiting(judge(dependency, answer, cycles, record, today(), lifecycle_error), waiting)
 
 
 def verdicts(root: Path, fetch: Fetch) -> list[tuple[Verdict, list[Dependency]]]:
@@ -129,7 +157,8 @@ def verdicts(root: Path, fetch: Fetch) -> list[tuple[Verdict, list[Dependency]]]
     for dependency in declared_dependencies(root):
         grouped.setdefault((dependency.key, dependency.version), []).append(dependency)
     record = load_record(root)
-    return [(verdict_for(sites[0], record, fetch), sites) for sites in grouped.values()]
+    guard = install_guard(root)
+    return [(verdict_for(sites[0], record, fetch, guard), sites) for sites in grouped.values()]
 
 
 def _print_verdicts(results: list[tuple[Verdict, list[Dependency]]], everything: bool) -> None:
@@ -176,7 +205,7 @@ def command_check(root: Path, fetch: Fetch, ci: bool) -> int:
     )
     if blocked:
         print(
-            f"\nEach blocked release must be looked at before this push:\n"
+            f"\nEach blocked release must be looked at before this can deploy:\n"
             f"  {COMMAND} investigate <name>          what changed\n"
             f"  then pin it and: {COMMAND} record <name> <version> updated --by <you>\n"
             f"  or ask Claude to run /update-deps.\n"
@@ -198,8 +227,9 @@ def command_investigate(root: Path, fetch: Fetch, name: str) -> int:
         print(f"error: nothing in this repository declares {name}", file=sys.stderr)
         return 2
     record = load_record(root)
+    guard = install_guard(root)
     for dependency in {(match.key, match.version): match for match in matches}.values():
-        verdict = verdict_for(dependency, record, fetch)
+        verdict = verdict_for(dependency, record, fetch, guard)
         position = verdict.position
         print(f"{dependency.key}")
         pinned = f"{dependency.version}  # {dependency.label}" if dependency.label else dependency.version

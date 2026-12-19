@@ -35,6 +35,10 @@ proxy for exercising**, and it is the strongest thing a scanner can decide witho
 the suite. It catches a module nothing has ever looked at. It cannot tell a thorough suite
 from a shallow one, and it never will — that half is yours and `/code-review`'s.
 
+A shell or PowerShell suite in a test directory (`tests/smoke.sh`, `make-wp-config.test.sh`)
+is corpus too, by the same evidence: its filename claims a module, or it names a symbol the
+module defines. A passing mention of a path is not coverage in any language.
+
 ## A test that cannot fail is worse than no test
 
 Three mechanical rules, at the commit stage where the test is being written:
@@ -58,6 +62,19 @@ The judgment the scanner cannot make:
 - **Fix the code, not the test.** A test changed to match new behaviour is a specification
   change and should read like one in the diff; a test changed to stop failing is a defect
   being filed away.
+
+## A bug fix carries the test that would have caught it
+
+**Every bug fix adds a test that fails on the code before the fix and passes after it.** Run
+it against the unfixed code first: a regression test nobody has seen fail has not been shown
+to catch anything. Drive it through the path the defect was actually hit on, not through a
+helper the fix happened to touch, and name it for the behaviour that was wrong.
+`test_consent_survives_a_lying_isatty` is one: `isatty()` claimed a terminal where there was
+none, and the consent prompt raised `EOFError` instead of refusing.
+
+This is prose because no scanner can tell a bug fix from any other change; it is judged on
+the diff at review. Where a defect genuinely cannot be reproduced in a test — a timing fault,
+a third party's outage — the commit message says so and names what guards it instead.
 
 ## A module that cannot be imported cannot be tested
 
@@ -117,7 +134,7 @@ Where a function's wrong answers are *plausible* — a client-address resolver, 
 check, a signature verifier — coverage is not the bar; the specific wrong answers are. For
 the client's address that means a forged leftmost forwarded entry, a wholly internal chain,
 and a CDN header arriving with no CDN hop to vouch for it. The incident that established
-this is in [docs/session-authority.md](../../docs/session-authority.md): one resolver passed
+this is in [engineering-standards/docs/session-authority.md](https://github.com/jackwjensen/engineering-standards/blob/master/docs/session-authority.md): one resolver passed
 the gate three separate times while bypassable, because the scanner can only see the shape.
 
 Source of truth: engineering-standards/claude/rules/testing.md

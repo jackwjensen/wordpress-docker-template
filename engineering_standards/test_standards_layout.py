@@ -295,8 +295,28 @@ def test_dotnet_requirements_apply_only_to_a_dotnet_repo() -> None:
 def test_the_visual_studio_template_spelling_satisfies_dotnet() -> None:
     """The most standard .NET .gitignore there is. A literal comparison reports it as
     missing both entries."""
-    findings = gitignore_findings(".env*\n[Bb]in/\n[Oo]bj/\n", {"src/App.csproj": "<Project />"})
+    findings = gitignore_findings(".env*\n[Bb]in/\n[Oo]bj/\n.vs/\n*.user\n", {"src/App.csproj": "<Project />"})
     assert findings == []
+
+
+def test_a_dotnet_repo_must_ignore_visual_studio_state() -> None:
+    findings = gitignore_findings(".env*\nbin/\nobj/\n", {"src/App.csproj": "<Project />"})
+    assert any(f.startswith("gitignore-build-output:'.vs/'") for f in findings)
+    assert any(f.startswith("gitignore-build-output:'*.user'") for f in findings)
+
+
+def test_a_present_vs_directory_must_be_ignored_in_any_repo() -> None:
+    """VS's "Open Folder" writes `.vs/` into a repo with no solution at all, so its presence
+    is enough -- the same conditional shape as dist/."""
+    findings = gitignore_findings(".env*\n", {".vs/slnx.sqlite": ""})
+    assert any(f.startswith("gitignore-build-output:'.vs/'") for f in findings)
+    assert not any("*.user" in f for f in findings)
+    assert gitignore_findings(".env*\n.vs/\n", {".vs/slnx.sqlite": ""}) == []
+
+
+def test_a_dotnet_repo_with_a_vs_directory_is_told_once() -> None:
+    findings = gitignore_findings(".env*\nbin/\nobj/\n*.user\n", {"App.csproj": "<Project />", ".vs/x": ""})
+    assert sum(f.startswith("gitignore-build-output:'.vs/'") for f in findings) == 1
 
 
 def test_python_bytecode_accepts_either_spelling() -> None:

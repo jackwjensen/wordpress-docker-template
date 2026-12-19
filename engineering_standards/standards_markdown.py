@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Iterator
 
 from standards_core import warn_unreadable
+from standards_tree import walk_repository
 
 CODE_FENCE = re.compile(r"^\s*(```|~~~)")
 
@@ -50,7 +51,14 @@ SKIP_DIRECTORIES = frozenset(
 def documentation_pages(repo_root: Path) -> list[Path]:
     """Every markdown page in the docs tree, sorted for deterministic reports."""
     docs = repo_root / "docs"
-    return sorted(docs.rglob("*.md")) if docs.is_dir() else []
+    if not docs.is_dir():
+        return []
+    return sorted(
+        Path(directory) / name
+        for directory, _, names in walk_repository(docs)
+        for name in names
+        if name.endswith(".md")
+    )
 
 
 def frontmatter_block(lines: list[str]) -> list[str] | None:

@@ -6,21 +6,13 @@ alwaysLoad: any file in any language can carry a credential into git, and the on
 # Credentials: what may be committed, and what may not
 
 One rule, and it has no exceptions worth the words: **a credential that works anywhere must
-never reach git.** Not in production config, not in a fixture, not in a seeder, and not in a
-development-only settings file. "Development-only" describes where it is *used*; it says
+never reach git.** Not in production config, not in a fixture, not in a seeder, not in a
+development-only settings file, and not in a `Makefile` comment or a note beside the code —
+`committed-credential` reads every tracked text file. "Development-only" describes where it is *used*; it says
 nothing about where it is *stored*, and git is forever in a way a dev environment is not.
 
-## The argument that always gets made, and why it loses
-
-*"It's only a dev password."* It is a **working credential** — and the estate reuses one local
-login everywhere, so one commit publishes every project's local superadmin at once. A repo's
-**audience changes** (a contractor, an agency, a customer handover, a mirror) without the file
-changing. And **git keeps it after you delete it**: cleaning it out properly means rewriting
-history and rotating the credential — days of work for a line that took seconds. The measured
-case: `ligelon-compliance` carried its demo password in the committed
-`appsettings.Development.json`, and the estate's seeded admin password nearly followed it in
-because the file already looked like the place such things went. A committed dev password is
-not a bug; it is a shape that invites the next one.
+*"It's only a dev password"* loses: it is a working credential, a repo's audience changes, and
+git keeps it after you delete it. The reasoning and the incidents: [engineering-standards/docs/secrets.md](https://github.com/jackwjensen/engineering-standards/blob/master/docs/secrets.md).
 
 ## Where they may live instead
 
@@ -37,9 +29,9 @@ In rough order of preference. Pick the first that fits the stack.
    credential; on 2026-10-10 a `.env.bak-staging` sat unignored in a production checkout, one
    `git add -A` from a push. Admit the example on purpose with `!.env.example`. Never back up a
    `.env`: a fresh `.env.example` plus the secret store restores everything in it.
-3. **Generated at first run and printed once.** The strongest option where it fits: nothing to
-   leak because nothing was written down. Good for a first-admin bootstrap, awkward for a demo
-   cast that documentation names.
+3. **Generated at first run and printed once** — for machine secrets only (a signing key, a
+   token secret). **Never for an account password**: a printed password lands in the logs, and
+   anyone who can read them signs in. Accounts follow the next section.
 
 ## What may be committed
 
@@ -64,6 +56,14 @@ in (`seeded-credential-config` flags the key). Instead (snippets: `templates/see
 - **A PC-side wrapper** pipes the values file into it; on a server there is nothing to pipe.
 - **Logins without the password**: a local-only, single-use, short-lived link — never typed into
   a browser through a tool call. **A live guard** fails if the test accounts exist in production.
+
+## The first administrator of a fresh install has no password until they set one
+
+**Create it passwordless and mail a single-use, expiring set-password link** (the framework's
+reset token) to the configured address; nothing reusable reaches config, a log or the console.
+Without working mail, **no fallback**: it stays passwordless until "forgot password" works —
+and check mail can really leave (a "would send" stub reports success). Bootstrap only while no
+administrator exists. Why, and the worked example: [engineering-standards/docs/secrets.md](https://github.com/jackwjensen/engineering-standards/blob/master/docs/secrets.md).
 
 ## The estate's standard local accounts
 

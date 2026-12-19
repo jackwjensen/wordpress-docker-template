@@ -17,9 +17,11 @@ permissions:
 jobs:
   release:
     name: Build, publish to GHCR, and release
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # GHCR login uses its own token; nothing pushes to git
 
       # Never publish an image that doesn't pass the smoke test. Retry to ride
       # out transient Docker Hub pull rate-limits on shared runners.

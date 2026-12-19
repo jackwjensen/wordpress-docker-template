@@ -33,6 +33,7 @@ import tomllib
 from collections.abc import Iterator
 from pathlib import Path
 
+from standards_baseline import BASELINE_FILE
 from standards_core import Violation, warn_unreadable
 from standards_pack_identity import is_the_pack_itself
 
@@ -47,7 +48,7 @@ PYPROJECT = Path("pyproject.toml")
 # Artefacts that exist only to carry violations forward. Each is legitimate in a consuming
 # repo and is debt here.
 DEBT_ARTEFACTS = (
-    (".standards-baseline.json", "grandfathered source-limit violations"),
+    (BASELINE_FILE, "grandfathered source-limit violations"),
     ("Directory.Build.debt.props", "grandfathered analyzer violations"),
 )
 

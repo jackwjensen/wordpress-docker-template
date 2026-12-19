@@ -42,6 +42,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Callable
 
 from standards_deps_cache import cached_lookup, store_lookup
@@ -53,9 +54,12 @@ from standards_deps_declared import (
     NPM,
     NUGET,
     PYPI,
+    RUNNER,
+    RUNNER_VERSION,
     Dependency,
     release_parts,
 )
+from standards_deps_lifecycle import LIFECYCLE_API, RUNNER_PRODUCTS
 
 Fetch = Callable[[str, dict[str, str]], bytes]
 Release = tuple[str, str | None, str | None]  # version, ISO publish date, commit SHA (Actions only)
@@ -76,6 +80,12 @@ class Answer:
     preferred: str | None = None  # Docker: the release the image's `lts` tag points at
     homepage: str | None = None
     error: str | None = None
+    # npm: (version, full ISO timestamp). A release's own date is a day, which the line logic
+    # parses; a package manager's release-age guard counts minutes, so it needs the instant.
+    published_at: tuple[tuple[str, str], ...] = ()
+    # npm: versions the maintainer deprecated -- withdrawn, like PyPI's yanked files (which
+    # `_pypi` already leaves out), so never a release to move to.
+    withdrawn: tuple[str, ...] = ()
 
     @property
     def newest(self) -> Release | None:
@@ -192,12 +202,19 @@ def _pypi(dependency: Dependency, fetch: Fetch) -> Answer:
 def _npm(dependency: Dependency, fetch: Fetch) -> Answer:
     document = _json(fetch, f"https://registry.npmjs.org/{urllib.parse.quote(dependency.name, safe='@')}")
     times = document.get("time", {})
-    releases = tuple(
-        (version, _day(times.get(version)), None)
-        for version in document.get("versions", {})
-        if not is_prerelease(version)
+    versions = {version: entry for version, entry in document.get("versions", {}).items() if not is_prerelease(version)}
+    return Answer(
+        releases=tuple((version, _day(times.get(version)), None) for version in versions),
+        homepage=document.get("homepage"),
+        # Parsed here so a malformed instant fails the lookup out loud (`lookup` reports the
+        # ValueError) instead of being skipped later; Python 3.11 reads npm's trailing `Z`.
+        published_at=tuple(
+            (version, datetime.fromisoformat(times[version]).isoformat()) for version in versions if times.get(version)
+        ),
+        withdrawn=tuple(
+            version for version, entry in versions.items() if isinstance(entry, dict) and entry.get("deprecated")
+        ),
     )
-    return Answer(releases=releases, homepage=document.get("homepage"))
 
 
 def _composer(dependency: Dependency, fetch: Fetch) -> Answer:
@@ -312,6 +329,25 @@ def _action(dependency: Dependency, fetch: Fetch) -> Answer:
     )
 
 
+def _runner(dependency: Dependency, fetch: Fetch) -> Answer:
+    """A runner image's releases ARE its OS's cycles; there is no registry beside endoflife.date.
+
+    Where the OS has LTS cycles (Ubuntu, Windows Server) only those are releases, because GitHub
+    builds runner images for nothing else -- proposing `ubuntu-26.10` would name a label that does
+    not exist. macOS publishes no LTS, and every numbered release gets an image.
+    """
+    product = RUNNER_PRODUCTS.get(dependency.name.lower())
+    if product is None:
+        raise Unsupported(f"runner family `{dependency.name}` has no published lifecycle")
+    cycles = _json(fetch, LIFECYCLE_API + product)["result"]["releases"]
+    numbered = [cycle for cycle in cycles if RUNNER_VERSION.match(str(cycle["name"]))]
+    lts_only = any(cycle.get("isLts") for cycle in numbered)
+    releases = tuple(
+        (str(cycle["name"]), cycle.get("releaseDate"), None) for cycle in numbered if cycle.get("isLts") or not lts_only
+    )
+    return Answer(releases=releases, homepage="https://github.com/actions/runner-images")
+
+
 def _dotnet_sdk(_dependency: Dependency, fetch: Fetch) -> Answer:
     channels = _json(fetch, DOTNET_RELEASES_INDEX)["releases-index"]
     releases = tuple(
@@ -330,6 +366,7 @@ LOOKUPS: dict[str, Callable[[Dependency, Fetch], Answer]] = {
     DOCKER: _docker,
     ACTION: _action,
     DOTNET_SDK: _dotnet_sdk,
+    RUNNER: _runner,
 }
 
 
@@ -344,9 +381,15 @@ def lookup(dependency: Dependency, fetch: Fetch = http_fetch, use_cache: bool = 
     key = f"releases:{_cache_key(dependency)}"
     if use_cache:
         cached = cached_lookup(key)
-        if cached and "releases" in cached:
+        # An npm entry cached before publish instants were kept would let a release inside the
+        # release-age guard through as installable; it is a miss rather than an hour of that.
+        if cached and "releases" in cached and ("published_at" in cached or dependency.ecosystem != NPM):
             return Answer(
-                tuple(tuple(release) for release in cached["releases"]), cached.get("preferred"), cached.get("homepage")
+                tuple(tuple(release) for release in cached["releases"]),
+                cached.get("preferred"),
+                cached.get("homepage"),
+                published_at=tuple(tuple(pair) for pair in cached.get("published_at", [])),
+                withdrawn=tuple(cached.get("withdrawn", [])),
             )
     try:
         answer = LOOKUPS[dependency.ecosystem](dependency, fetch)
@@ -367,6 +410,8 @@ def lookup(dependency: Dependency, fetch: Fetch = http_fetch, use_cache: bool = 
                 "releases": [list(release) for release in answer.releases],
                 "preferred": answer.preferred,
                 "homepage": answer.homepage,
+                "published_at": [list(pair) for pair in answer.published_at],
+                "withdrawn": list(answer.withdrawn),
             },
         )
     if not answer.releases and not answer.error:

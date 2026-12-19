@@ -11,8 +11,13 @@ description: PUBLISH_NOTES.md — carrying deploy-time knowledge from the commit
 
 # Publish notes: what the deployer needs that the diff cannot tell them
 
-Every repo here auto-deploys on push to `master`. The person pushing is therefore the person
-deploying, often days after the change was written and with no memory of it — and some changes
+Every repo here auto-deploys on push to `master` — and only `master`: a pull request is checked
+by CI but deploys nothing, a push to any other branch is checked by nothing, and a commit whose git trailer is `Deploy-Hold:` (the dependency
+bot's) is checked but not deployed; the condition is
+`github.ref == 'refs/heads/master' && (github.event_name == 'workflow_dispatch' || needs.check.outputs.deploy_hold == '')`,
+so a manual run on master deploys too. The person pushing to `master` is therefore the person deploying,
+and that deploy ships every commit on `master` since the last one, bot commits included, often
+days after the change was written and with no memory of it — and some changes
 carry a hazard that is invisible in the diff. A data migration that reads a date column. A
 published port that moves. A container that gets renamed while a reverse proxy points at the old
 name. An env var that must exist on the server *before* the container starts.

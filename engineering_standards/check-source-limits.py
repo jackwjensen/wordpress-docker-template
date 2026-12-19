@@ -8,7 +8,8 @@ covers exactly that residue -- nothing here duplicates a rule an analyzer alread
 enforces.
 
 The checks themselves live in standards_checks.py, which must sit beside this file.
-This half is the driver: walking the tree, ratcheting the baseline, reporting, CLI.
+This half is the driver: ratcheting the baseline, reporting, CLI. Which files a run reads,
+and the per-file findings collected from them, are standards_scan.py.
 
 Checks: file-too-long, baseline-grew, bool-prefix, money-not-decimal,
 unset-not-zero, payload-default, date-sentinel, date-out-of-range, razor-var,
@@ -16,7 +17,11 @@ php-strict-types, query-shape, paged-without-order (a paginated query with no to
 see standards_paging.py), client-address (the client's address read from the peer socket or
 the front of the forwarded chain -- see standards_client_address.py), technical-error-shown
 (an exception's own text or a bare status code reaching the user -- see
-standards_user_errors.py), the constants family
+standards_user_errors.py), absolute-machine-path (a drive-letter, MSYS or home-folder path
+naming a developer's machine -- per file at commit, plus every other tracked text file on
+whole-tree scans; see standards_machine_paths.py), committed-credential (per file, plus every
+other tracked text file in the same scope -- a staged Makefile blocks at commit; see
+standards_secrets.py), the constants family
 (config-default-in-code, const-environment-literal, plus const-duplicated-literal on
 whole-tree scans -- see standards_config_defaults.py and standards_constants.py), the
 deployment-contract family (compose-port,
@@ -44,10 +49,13 @@ Usage:
     python check-source-limits.py [--root DIR] [--config FILE] [--format github]
     python check-source-limits.py --staged          # only what this commit changes
     python check-source-limits.py --files a.cs b.py # only these
+    python check-source-limits.py --since origin/master  # only what this branch changed
 
 Scope defaults to the whole tree, which is what CI and `--write-baseline` need. `--staged`
 is for the pre-commit hook: see standards_git.py for why a commit gate checks the commit
-rather than the repository, and for the one caveat that comes with it.
+rather than the repository, and for the one caveat that comes with it. `--since REF` is the
+same per-file scope for the pre-push hook (merge-base with REF to the working tree, plus
+untracked files); if git cannot answer it says so and scans the whole tree.
 
 Exit codes: 0 = clean, 1 = violations found, 2 = bad invocation.
 
@@ -59,7 +67,6 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
-from typing import NamedTuple
 
 # Import the sibling module by path rather than relying on the caller's cwd: the commit
 # hook and the CI job both invoke this script from the repo root, not from engineering_standards/.
@@ -74,6 +81,7 @@ from standards_runtime import require_supported_python  # noqa: E402  (must prec
 require_supported_python(Path(__file__).resolve().parent)
 
 from standards_baseline import (  # noqa: E402  (same reason)
+    BASELINE_FILE,
     load_baseline,
     report_eslint_suppressions,
     violation_key,
@@ -84,7 +92,6 @@ from standards_checks import (  # noqa: E402  (path must be set before the impor
     Violation,
 )
 from standards_coverage import check_coverage  # noqa: E402  (same reason)
-from standards_dispatch import check_migration_file, check_source_file  # noqa: E402  (same reason)
 from standards_docs import check_documentation  # noqa: E402  (same reason)
 from standards_exemption_report import (  # noqa: E402  (same reason)
     collect_exemptions,
@@ -92,7 +99,7 @@ from standards_exemption_report import (  # noqa: E402  (same reason)
 )
 from standards_exemptions import file_length_exemption  # noqa: E402
 from standards_git import (  # noqa: E402  (same reason)
-    ignored_files,
+    files_changed_since,
     partially_staged_files,
     staged_files,
 )
@@ -104,61 +111,11 @@ from standards_paydown import check_paydown  # noqa: E402  (same reason)
 from standards_registry import NEVER_BASELINED, TOOLCHAINS  # noqa: E402,F401  (same reason)
 from standards_repository import repository_violations  # noqa: E402  (same reason)
 from standards_rules import check_rules  # noqa: E402  (same reason)
-from standards_scope import should_check, should_check_migration  # noqa: E402  (same reason)
+
+# The scan scope and the per-file collection live in standards_scan.py since 2026-12-18.
+from standards_scan import ScanScope, candidate_files, collect_violations  # noqa: E402  (same reason)
 from standards_tests import check_tests_cover_modules  # noqa: E402  (same reason)
 from standards_userdocs import check_userdocs, unsynced_change_notes  # noqa: E402  (same reason)
-
-
-class ScanScope(NamedTuple):
-    """What one run reads: the in-scope files, and the migrations only a few rules may see."""
-
-    paths: list[Path]
-    migrations: list[Path]
-
-
-def candidate_files(root: Path, config: CheckConfig, only: list[Path] | None = None) -> ScanScope:
-    """Every in-scope file, or the in-scope subset of `only` -- plus the migrations among them.
-
-    The migrations come out of the SAME walk rather than a second one: in a consumer with a
-    `node_modules/` the walk is the expensive half of a scan, and two resolvers would also be
-    two answers to "what was examined". `should_check_migration` explains why they exist.
-
-    One resolver for all three collectors, so a scoped run cannot accidentally walk the
-    tree for exemptions while checking a subset for violations -- the two would then
-    disagree about what was examined, and the summary would describe a run that never
-    happened.
-
-    `only` is filtered through the same `should_check` predicate rather than trusted: a
-    staged path may be a deleted file, a submodule, or something the scanner is not
-    supposed to read (vendored code), and naming it explicitly does not make it in scope. A
-    staged migration is filtered the same way, into the migration route and nothing more.
-
-    FILES GIT IGNORES ARE NOT SCANNED. The walk reads the filesystem, but every rule here
-    is about what a repository CONTAINS -- so a path git is told to ignore, and does not
-    track, is not this scanner's business. Applied to both branches rather than only to the
-    tree walk: an ignored path can never be staged, so the filter is a no-op for `only` and
-    keeping one predicate is worth more than skipping a call.
-
-    Computed ONCE per resolution and never inside `should_check`, which runs per path: the
-    answer costs a subprocess, and asking it per file would turn a scan into thousands of
-    them.
-    """
-    if only is None:
-        paths = sorted(root.rglob("*"))
-    else:
-        # Resolved because `--files` is written by a human relative to their cwd, and
-        # filtered to the tree because should_check computes a repo-relative path and
-        # raises on anything outside it.
-        paths = sorted({path.resolve() for path in only})
-        paths = [path for path in paths if path.is_relative_to(root)]
-
-    ignored = ignored_files(root)
-    files = [path for path in paths if path.is_file() and path not in ignored]
-
-    return ScanScope(
-        [path for path in files if should_check(path, root, config)],
-        [path for path in files if should_check_migration(path, root, config)],
-    )
 
 
 def collect_oversized_files(root: Path, config: CheckConfig, paths: list[Path]) -> dict[str, int]:
@@ -213,24 +170,6 @@ def write_baseline(
     return write_baseline_file(baseline_path, config, oversized, member_violations, consent_flag)
 
 
-def collect_violations(root: Path, config: CheckConfig, baseline: dict[str, int], scope: ScanScope) -> list[Violation]:
-    violations: list[Violation] = []
-
-    for path in scope.paths:
-        lines = read_source_lines(path)
-        if lines is None:
-            continue
-
-        violations.extend(check_source_file(path, lines, config, baseline, root))
-
-    for path in scope.migrations:
-        lines = read_source_lines(path)
-        if lines is not None:
-            violations.extend(check_migration_file(path, lines))
-
-    return violations
-
-
 def report(violations: list[Violation], root: Path, output_format: str) -> None:
     for violation in violations:
         relative = violation.path.relative_to(root).as_posix()
@@ -256,8 +195,8 @@ def parse_arguments(argv: list[str]) -> argparse.Namespace:
     )
     parser.add_argument(
         "--baseline",
-        default=".standards-baseline.json",
-        help="Grandfathered oversized files (default: .standards-baseline.json)",
+        default=BASELINE_FILE,
+        help=f"Grandfathered oversized files (default: {BASELINE_FILE})",
     )
     parser.add_argument(
         "--paydown",
@@ -301,6 +240,11 @@ def parse_arguments(argv: list[str]) -> argparse.Namespace:
         type=Path,
         help="Check only these files",
     )
+    scope.add_argument(
+        "--since",
+        metavar="REF",
+        help="Check only what this branch changed since REF, e.g. origin/master (for the pre-push hook)",
+    )
     return parser.parse_args(argv)
 
 
@@ -313,6 +257,12 @@ def resolve_scope(root: Path, arguments: argparse.Namespace) -> tuple[list[Path]
     """
     if arguments.files:
         return list(arguments.files), 0
+
+    if arguments.since:
+        changed = files_changed_since(root, arguments.since)
+        if changed is None:  # cannot tell is not "nothing changed": widen the scan, never empty it
+            print(f"note: git could not say what changed since {arguments.since}; scanning the whole tree")
+        return changed, 0
 
     if not arguments.staged:
         return None, 0
@@ -334,10 +284,10 @@ def baseline_argument_error(arguments: argparse.Namespace) -> int | None:
     Split out of `main` so the CLI's validation is one thing and its work is another;
     these were two of the seven early returns that put `main` over the return limit.
     """
-    if arguments.staged or arguments.files:
+    if arguments.staged or arguments.files or arguments.since:
         print(
             "error: --write-baseline always scans the whole tree; combining it with "
-            "--staged/--files would drop every baselined file outside that scope",
+            "--staged/--files/--since would drop every baselined file outside that scope",
             file=sys.stderr,
         )
         return 2
@@ -442,13 +392,12 @@ def main(argv: list[str]) -> int:
         oversized_baseline, known_violations = load_baseline(baseline_path)
     violations = collect_violations(root, config, oversized_baseline, scope)
 
-    # The one check about the REPOSITORY rather than about a file, so it runs only on a
-    # whole-tree scan. Running it at commit would block every commit in a repo whose
-    # .gitignore is short -- including the commit that fixes it -- which is the same
-    # failure the staged scope exists to prevent (see standards_git.py). Push and CI both
-    # scan the whole tree, so nothing reaches a remote unchecked.
-    if only is None:
-        violations += repository_violations(root, config, paths)
+    # Rules about the REPOSITORY rather than a file: never at commit (it would block the commit
+    # that fixes a short .gitignore; see standards_git.py), but at push and in CI, over the whole
+    # tree, because a push puts the tree on a remote. --since scopes only per-file rules.
+    if not (arguments.staged or arguments.files):
+        whole_tree = paths if only is None else candidate_files(root, config).paths
+        violations += repository_violations(root, config, whole_tree)
 
     grandfathered = [v for v in violations if violation_key(v, root) in known_violations]
     remaining = [v for v in violations if violation_key(v, root) not in known_violations]

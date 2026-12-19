@@ -14,5 +14,5 @@
 # moving to a newer release is a deliberate, investigated change rather than whatever resolved
 # that day. A pin must not go stale silently, so each new release has to be looked at; see
 # claude/rules/self-contained-repo.md.
-pytest==9.1.1
+pytest==9.2.0
 ruff==0.16.10

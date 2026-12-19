@@ -15,6 +15,13 @@ the package rule (standards_deps_lines).
 EF Core has no endoflife.date entry of its own and is mapped to .NET: an EF Core major tracks
 the .NET major, the same assumption the pack's EF_CORE_FLOOR = DOTNET_FLOOR already makes.
 
+So do Serilog's hosting packages (Jack, 2026-11-30). Serilog.Extensions.Hosting's readme: it
+"tracks the versioning and target framework support of its Microsoft.Extensions.Hosting
+dependency" -- pick the major matching the target framework. Judged by the package rule instead,
+their .NET 10 line read as due a year after its one release (InvoTrack's CI, 2026-11-30), while
+taking 11.x would have pulled .NET 11's Microsoft.Extensions and System.Text.Json into a .NET 10
+LTS app. Only the packages that track .NET are listed; the sinks and Serilog itself do not.
+
 Source of truth: engineering-standards/engineering_standards/standards_deps_lifecycle.py
 """
 
@@ -25,7 +32,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from standards_deps_cache import cached_lookup, store_lookup
-from standards_deps_declared import DOCKER, DOTNET_SDK, NUGET, Dependency, official_image
+from standards_deps_declared import DOCKER, DOTNET_SDK, NUGET, RUNNER, Dependency, official_image
 
 # standards: const-environment-literal exempt -- endoflife.date's published API, identical in every environment; the source Jack chose for support dates (2026-10-02)
 LIFECYCLE_API = "https://endoflife.date/api/v1/products/"
@@ -44,8 +51,24 @@ DOCKER_PRODUCTS = {
     "ubuntu": "ubuntu",
     "debian": "debian",
 }
+# GitHub-hosted runner family -> endoflife.date product. Each names its labels by that product's
+# cycle (`ubuntu-26.04`, `windows-2025`, `macos-15`), so a label's version IS the cycle name.
+RUNNER_PRODUCTS = {
+    "ubuntu": "ubuntu",
+    "windows": "windows-server",
+    "macos": "macos",
+}
 DOTNET_PACKAGE_PREFIXES = ("microsoft.aspnetcore.", "microsoft.entityframeworkcore", "microsoft.extensions.")
 DOTNET_TOOLS = frozenset({"dotnet-ef"})
+# Third-party packages whose major follows the .NET major they target (see the module docstring).
+DOTNET_TRACKING_PACKAGES = frozenset(
+    {
+        "serilog.aspnetcore",
+        "serilog.extensions.hosting",
+        "serilog.extensions.logging",
+        "serilog.settings.configuration",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -60,19 +83,27 @@ class Cycle:
 def product_for(dependency: Dependency) -> str | None:
     """The endoflife.date product a dependency's line is judged against, or None."""
     name = dependency.name.lower()
+    if dependency.ecosystem == RUNNER:
+        return RUNNER_PRODUCTS.get(name)
+    if dependency.ecosystem == DOCKER:
+        return _docker_product(name)
     if dependency.ecosystem == DOTNET_SDK:
         return "dotnet"
-    if dependency.ecosystem == NUGET and (name.startswith(DOTNET_PACKAGE_PREFIXES) or name in DOTNET_TOOLS):
+    if dependency.ecosystem == NUGET and (
+        name.startswith(DOTNET_PACKAGE_PREFIXES) or name in DOTNET_TOOLS or name in DOTNET_TRACKING_PACKAGES
+    ):
         return "dotnet"
-    if dependency.ecosystem == DOCKER:
-        if name.startswith("mcr.microsoft.com/dotnet/"):
-            return "dotnet"
-        if name.startswith("mcr.microsoft.com/mssql/"):
-            return "mssqlserver"
-        image = official_image(name)
-        if image is not None:  # a vendor's own `org/name` is not the product
-            return DOCKER_PRODUCTS.get(image)
     return None
+
+
+def _docker_product(name: str) -> str | None:
+    if name.startswith("mcr.microsoft.com/dotnet/"):
+        return "dotnet"
+    if name.startswith("mcr.microsoft.com/mssql/"):
+        return "mssqlserver"
+    image = official_image(name)
+    # a vendor's own `org/name` is not the product
+    return DOCKER_PRODUCTS.get(image) if image is not None else None
 
 
 def _numbers(text: str) -> tuple[int, ...]:

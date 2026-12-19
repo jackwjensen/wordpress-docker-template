@@ -145,6 +145,39 @@ def test_filename_named_in_source_strings_passes() -> None:
         assert "docs-stale-symbol" not in rules_fired(root)
 
 
+def test_a_slashed_name_the_source_holds_as_a_string_passes() -> None:
+    """The gap the corpus test closes, found 2026-11-21. A slashed token resolves as a FILE in
+    four ways, and before this it had no fifth: a Docker image reference the source holds purely
+    as a string was reported as existing "nowhere in this repository's source" while it sat in a
+    table two directories away -- and the identical name without a slash passed. The real case
+    was `openresty/openresty` in standards_advisories.py against docs/advisories.md."""
+    with repo() as root:
+        write(root, "scripts/advisories.py", 'AFFECTED = ["openresty/openresty"]\n')
+        write(root, "docs/index.md", FRONT + "The entry covers `openresty/openresty`.\n")
+        assert "docs-stale-symbol" not in rules_fired(root)
+
+
+def test_a_slashed_name_in_neither_the_tree_nor_the_source_still_fires() -> None:
+    """The half that keeps the widening honest. A corpus test that let everything through
+    would be indistinguishable from deleting the slashed branch, and this rule's whole job is
+    the renamed path left behind in prose."""
+    with repo() as root:
+        write(root, "scripts/advisories.py", 'AFFECTED = ["openresty/openresty"]\n')
+        write(root, "docs/index.md", FRONT + "The entry covers `vendor/ghostimage`.\n")
+        found = [v for v in findings(root) if v.rule == "docs-stale-symbol"]
+        assert len(found) == 1 and quoted(found[0]) == "vendor/ghostimage"
+
+
+def test_a_slashed_name_only_in_a_non_source_file_still_fires() -> None:
+    """The corpus is SOURCE, not every file. A name that appears only in another markdown page
+    or a yaml fixture has no code behind it, so quoting it in prose is still unverified."""
+    with repo() as root:
+        write(root, "fixtures/stack.yml", "image: vendor/ghostimage:1.0.0\n")
+        write(root, "docs/index.md", FRONT + "The entry covers `vendor/ghostimage`.\n")
+        found = [v for v in findings(root) if v.rule == "docs-stale-symbol"]
+        assert len(found) == 1 and quoted(found[0]) == "vendor/ghostimage"
+
+
 def test_symbol_line_exemption_suppresses() -> None:
     with repo() as root:
         write(root, "src/app.py", "x = 1\n")
@@ -156,6 +189,48 @@ def test_symbol_line_exemption_suppresses() -> None:
             + "The old `RetiredHelper` did this.\n",
         )
         assert "docs-stale-symbol" not in rules_fired(root)
+
+
+def test_a_migration_cited_by_its_class_name_passes() -> None:
+    """An EF Core migration is named by its class -- `RegistrationsShowTheirOwnPrice` -- and
+    that name lives only in its own file, which the source corpus skips as generated code.
+    Measured on InvoTrack (2026-11-17): eight accurately cited migrations read as stale."""
+    with repo() as root:
+        write(
+            root,
+            "App/Migrations/20261030215207_RegistrationsShowTheirOwnPrice.cs",
+            "public partial class RegistrationsShowTheirOwnPrice : Migration { }\n",
+        )
+        write(root, "docs/index.md", FRONT + "Fixed by `RegistrationsShowTheirOwnPrice`.\n")
+        assert "docs-stale-symbol" not in rules_fired(root)
+
+
+def test_a_migration_name_with_no_migration_file_still_fires() -> None:
+    """A squashed or deleted migration is a stale name like any other."""
+    with repo() as root:
+        write(root, "App/Migrations/20261030215207_RegistrationsShowTheirOwnPrice.cs", "x\n")
+        write(root, "docs/index.md", FRONT + "Added by `AddEntityLastUsedAt`.\n")
+        found = [v for v in findings(root) if v.rule == "docs-stale-symbol"]
+        assert [quoted(v) for v in found] == ["AddEntityLastUsedAt"]
+
+
+def test_a_member_cited_on_its_type_passes() -> None:
+    """`Registration.Kind` names a member on a type. A short member reads like a file
+    extension, so the token was judged as a filename -- and a filename it is not."""
+    with repo() as root:
+        write(root, "App/Entities/Registration.cs", "public RegistrationKind Kind { get; set; }\n")
+        write(root, "docs/index.md", FRONT + "Dispatch on `Registration.Kind`.\n")
+        assert "docs-stale-symbol" not in rules_fired(root)
+
+
+def test_a_member_the_type_no_longer_declares_fires() -> None:
+    """The relief is the type's own file declaring the member as a whole word, so a rename
+    on the type is still caught."""
+    with repo() as root:
+        write(root, "App/Entities/Registration.cs", "public RegistrationKind KindCode { get; set; }\n")
+        write(root, "docs/index.md", FRONT + "Dispatch on `Registration.Kind`.\n")
+        found = [v for v in findings(root) if v.rule == "docs-stale-symbol"]
+        assert [quoted(v) for v in found] == ["Registration.Kind"]
 
 
 def test_symbols_only_checked_in_docs_tree() -> None:

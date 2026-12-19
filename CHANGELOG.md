@@ -27,6 +27,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `sync-db-from-prod` connects as the deploy user (`DEPLOY_USER`, default `deploy`) instead of
   root, dumps with the container's own password, and validates its URL arguments.
 - Dependabot proposes base-image updates weekly (was monthly).
+- **CI**: the engineering-standards pack moves to 2026.12.19-1. Runners are pinned to
+  `ubuntu-26.04` (was `ubuntu-latest`), the PHP lint image to `php:8.5.14-cli` (was the
+  floating `8.5-cli`), and the check jobs' checkouts keep no git credentials
+  (`persist-credentials: false`).
 
 ### Upgrading a site already deployed from the 1.0.0 (Apache) template
 

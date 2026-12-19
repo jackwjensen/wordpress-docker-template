@@ -21,4 +21,4 @@ The constant is the **narrowest** home, not the default — ask "can this value'
 it different without a deploy?", not "is this a magic number". Three shapes are mechanical
 (`config-default-in-code`, `const-environment-literal`, `const-duplicated-literal`); yours is
 the question itself, about a value whose shape gives nothing away.
-Reasoning: [docs/values-that-change.md](../../docs/values-that-change.md).
+Reasoning: [engineering-standards/docs/values-that-change.md](https://github.com/jackwjensen/engineering-standards/blob/master/docs/values-that-change.md).

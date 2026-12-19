@@ -29,7 +29,6 @@ Source of truth: engineering-standards/engineering_standards/standards_jobs.py
 
 from __future__ import annotations
 
-import os
 import re
 from collections.abc import Iterable
 from pathlib import Path
@@ -40,6 +39,7 @@ from standards_exemptions import exemption_reason, line_exemption_reason
 from standards_jobs_braces import check_brace_language_jobs
 from standards_markdown import SKIP_DIRECTORIES
 from standards_pack_identity import is_foreign_pack_file
+from standards_tree import walk_repository
 
 SWALLOWS_RULE = "job-swallows-failure"
 ANONYMOUS_RULE = "job-results-anonymous"
@@ -260,7 +260,7 @@ def check_job_result_storage(repo_root: Path, config: CheckConfig) -> Iterable[V
 
 
 def _python_files(repo_root: Path) -> Iterable[Path]:
-    for directory, subdirectories, names in os.walk(repo_root):
+    for directory, subdirectories, names in walk_repository(repo_root):
         subdirectories[:] = [n for n in subdirectories if n not in SKIP_DIRECTORIES]
         base = Path(directory)
         for name in names:

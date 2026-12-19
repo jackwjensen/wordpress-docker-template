@@ -39,7 +39,8 @@ def make_repo(root: Path) -> Path:
 
 
 def run_verify(root: Path, *arguments: str, skip_variable: str | None = None, extra: dict[str, str] | None = None):
-    environment = {key: value for key, value in os.environ.items() if key != "SKIP_STANDARDS_GATE"}
+    # CI is cleared too: with it set, a no-flag run is the CI stage, and these tests mean PUSH.
+    environment = {key: value for key, value in os.environ.items() if key not in ("SKIP_STANDARDS_GATE", "CI")}
     environment.update(extra or {})
     if skip_variable is not None:
         environment["SKIP_STANDARDS_GATE"] = skip_variable
@@ -66,6 +67,68 @@ def test_list_names_the_gates_and_runs_nothing() -> None:
         assert "source limits" in result.stdout, "the scanner gate must be discovered and named"
 
 
+def test_ci_flag_selects_the_ci_stage() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        result = run_verify(make_repo(Path(tmp)), "--ci", "--list", extra={"CI": ""})
+        assert result.returncode == 0, result.stderr
+        assert "at the ci stage" in result.stdout
+
+
+def test_ci_and_staged_are_mutually_exclusive() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        result = run_verify(make_repo(Path(tmp)), "--ci", "--staged", "--list")
+        assert result.returncode == 2, result.stdout
+
+
+def test_ci_stage_says_when_the_paydown_check_could_not_run() -> None:
+    """The fixture is no git repo, so no trunk resolves -- CI's shallow-checkout case. The
+    source-limits gate still prints `ok`, so the missing pay-down must be named beside it."""
+    with tempfile.TemporaryDirectory() as tmp:
+        result = run_verify(make_repo(Path(tmp)), "--ci", extra={"CI": ""})
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "notice  the pay-down check did not run" in result.stdout
+
+
+def test_push_stage_stays_quiet_about_a_missing_trunk() -> None:
+    """At push no trunk is ordinary (before the first push), so nothing is said."""
+    with tempfile.TemporaryDirectory() as tmp:
+        result = run_verify(make_repo(Path(tmp)))
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "pay-down check did not run" not in result.stdout
+
+
+def test_strict_ci_without_a_baseline_passes_the_missing_paydown() -> None:
+    """No baseline, no recorded debt: the check not running hides nothing."""
+    with tempfile.TemporaryDirectory() as tmp:
+        result = run_verify(make_repo(Path(tmp)), "--ci", "--strict", extra={"CI": ""})
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "pay-down check did not run" in result.stdout
+
+
+def test_strict_ci_with_a_baseline_fails_the_missing_paydown() -> None:
+    """With recorded debt, a pay-down that could not run could be hiding an unpaid branch."""
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = make_repo(Path(tmp))
+        (repo / ".standards-baseline.json").write_text("{}", encoding="utf-8")
+        result = run_verify(repo, "--ci", "--strict", extra={"CI": ""})
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert "pay-down check that could not run counts as a failure" in result.stderr
+
+
+def test_ci_environment_selects_the_ci_stage_when_no_flag_is_given(monkeypatch) -> None:
+    """Every CI service sets CI=true, so a workflow still calling plain `verify.py --strict`
+    keeps the full gate set until it takes the new template."""
+    from standards_gates import Stage  # noqa: PLC0415  (path set above)
+    from verify import parse_arguments, select_stage  # noqa: PLC0415
+
+    monkeypatch.setenv("CI", "true")
+    assert select_stage(parse_arguments([])) is Stage.CI
+    monkeypatch.delenv("CI")
+    assert select_stage(parse_arguments([])) is Stage.PUSH
+    monkeypatch.setenv("CI", "true")
+    assert select_stage(parse_arguments(["--staged"])) is Stage.COMMIT
+
+
 def test_clean_repo_passes_and_names_what_ran() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         repo = make_repo(Path(tmp))
@@ -73,6 +136,24 @@ def test_clean_repo_passes_and_names_what_ran() -> None:
         result = run_verify(repo)
         assert result.returncode == 0, result.stdout + result.stderr
         assert "ok      source limits" in result.stdout, "a pass must name the gate that ran"
+
+
+def test_report_prints_each_gate_duration(capsys) -> None:
+    from standards_gates import Gate, GateResult, Outcome  # noqa: PLC0415  (path set above)
+    from verify import report  # noqa: PLC0415
+
+    gate = lambda name: Gate(name, ["x"], Path("."))  # noqa: E731
+    report(
+        [
+            GateResult(gate("fast"), Outcome.PASSED, seconds=0.2),
+            GateResult(gate("absent"), Outcome.SKIPPED, "x is not installed here", seconds=0.04),
+            GateResult(gate("broken"), Outcome.FAILED, "boom", seconds=12.34),
+        ]
+    )
+    captured = capsys.readouterr()
+    assert "  ok      fast (0.2 s)\n" in captured.out
+    assert "  skipped absent (0.0 s) -- x is not installed here\n" in captured.out
+    assert "FAILED: broken (12.3 s)\nboom" in captured.err
 
 
 def _adopted_repo_with_a_newer_ruff(root: Path, decisions: list[dict]) -> dict[str, str]:
@@ -95,7 +176,7 @@ def _adopted_repo_with_a_newer_ruff(root: Path, decisions: list[dict]) -> dict[s
 def test_a_release_nobody_looked_at_blocks_the_push_and_says_what_to_run() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         repo = Path(tmp) / "repo"
-        result = run_verify(repo, extra=_adopted_repo_with_a_newer_ruff(repo, []))
+        result = run_verify(repo, "--ci", extra=_adopted_repo_with_a_newer_ruff(repo, []))
         assert result.returncode == 1, result.stdout + result.stderr
         assert "[dependency-newer]" in result.stderr and "deps.py investigate pypi:ruff" in result.stderr
 
@@ -112,7 +193,7 @@ def test_a_dated_deferral_lets_the_push_through_and_is_printed() -> None:
     }
     with tempfile.TemporaryDirectory() as tmp:
         repo = Path(tmp) / "repo"
-        result = run_verify(repo, extra=_adopted_repo_with_a_newer_ruff(repo, [deferral]))
+        result = run_verify(repo, "--ci", extra=_adopted_repo_with_a_newer_ruff(repo, [deferral]))
         assert result.returncode == 0, result.stdout + result.stderr
         assert "ok      dependencies" in result.stdout
         assert f"deferred until {until}" in result.stdout, "a deferral that lets a push through must be SEEN"

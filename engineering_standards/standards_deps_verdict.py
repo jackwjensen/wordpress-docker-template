@@ -9,16 +9,26 @@ network, no filesystem -- which is what lets every state below be pinned by a te
 | CURRENT         | the newest release in its line, and no later line worth naming | no |
 | MAJOR_AVAILABLE | a later line exists; the pinned one has over a year of support | no -- a notice |
 | COVERED         | the blocking release is named by an active deferral or rejection | no, printed |
-| NEWER           | a newer release IN THE PINNED LINE nobody has looked at (a patch) | YES |
+| NEWER           | a newer release IN THE PINNED LINE nobody has looked at (see below) | YES |
 | MAJOR_DUE       | a later line exists; the pinned one has a year or less of support | YES |
 | UNSUPPORTED     | the pinned line is past its end of support | YES |
 | EXPIRED         | the deferral that covered the blocking release has run out | YES |
 | UNPINNED        | a range, a floating tag, a branch -- a version nobody chose | YES |
 | UNREACHABLE     | the registry or the lifecycle source did not answer | locally no; in CI yes |
+| WAITING         | a newer release exists, but the package manager will not install it yet | no -- a notice |
 
-Decision 14 of the 2026-10-02 plan is the split between NEWER and the major states: a patch is
-security and bug fixes and always blocks; a new major is only mandatory once the pinned line's
-support runs under a year (standards_deps_lines).
+WAITING is decided before judging, by `standards_deps_installable`: the gate is shown only the
+releases the repository can install today, so a release inside pnpm's release-age guard -- or one
+its maintainer withdrew -- can never be the release a push is blocked on. `with_waiting` then
+turns a non-blocking verdict into WAITING when such a release sits above the pin in its line, so
+it is seen on every run until it is installable and judged like any other.
+
+Decision 14 of the 2026-10-02 plan is the split between NEWER and the major states: a release in
+the pinned line always blocks; a new major is only mandatory once the pinned line's support runs
+under a year (standards_deps_lines). THE PINNED LINE is the lifecycle cycle where endoflife.date
+publishes one -- so NEWER is a patch there (MySQL 8.4.7 -> 8.4.8) -- else the semantic major (or
+`0.minor` below 1.0), so for most packages NEWER includes MINOR releases too: QuestPDF 2026.9.1
+-> 2026.9.2 and -> 2026.10.0 are both NEWER, being one line `2026`.
 
 An `updated` record for a release the manifest does not pin is still blocking: the record cannot
 claim a move the code never made.
@@ -32,10 +42,11 @@ from dataclasses import dataclass
 from datetime import date
 
 from standards_deps_declared import ACTION, Dependency
+from standards_deps_installable import Waiting
 from standards_deps_lifecycle import Cycle
-from standards_deps_lines import Position, assess, is_current, major_is_due
+from standards_deps_lines import Position, assess, is_current, major_is_due, pinned_name
 from standards_deps_record import DEFERRED, REJECTED, Decision, covering_decision
-from standards_deps_registry import Answer, Release
+from standards_deps_registry import Answer, Release, semver_line, version_key
 
 CURRENT = "current"
 MAJOR_AVAILABLE = "major-available"
@@ -46,6 +57,7 @@ UNSUPPORTED = "unsupported"
 EXPIRED = "expired"
 UNPINNED = "unpinned"
 UNREACHABLE = "unreachable"
+WAITING = "waiting"
 
 BLOCKING = frozenset({NEWER, MAJOR_DUE, UNSUPPORTED, EXPIRED, UNPINNED})
 
@@ -119,6 +131,27 @@ def judge(
         hint = f"; newest pin in its line is {display(suggestion)}" if suggestion else ""
         return Verdict(dependency, UNPINNED, f"`{dependency.version}` is not a pin{hint}", position=position)
     return _within_and_beyond_the_line(dependency, position, record, today)
+
+
+def with_waiting(verdict: Verdict, waiting: tuple[Waiting, ...]) -> Verdict:
+    """A verdict that does not block, made WAITING when a newer release in the pin's line is held
+    back by the package manager -- so it is printed until it can be taken, and then judged."""
+    if verdict.blocks or verdict.state == UNREACHABLE or not waiting:
+        return verdict
+    pin = pinned_name(verdict.dependency)
+    ahead = [
+        held
+        for held in waiting
+        if semver_line(held.release[0]) == semver_line(pin) and version_key(held.release[0]) > version_key(pin)
+    ]
+    if not ahead:
+        return verdict
+    first = max(ahead, key=lambda held: version_key(held.release[0]))
+    message = (
+        f"{display(first.release)} is out, but {first.guard} installs it only from "
+        f"{first.installable_from:%Y-%m-%d %H:%M} UTC; it is judged from then"
+    )
+    return Verdict(verdict.dependency, WAITING, message, first.release[0], verdict.decision, verdict.position)
 
 
 def _cannot_be_judged(dependency: Dependency, answer: Answer, lifecycle_error: str | None) -> Verdict | None:

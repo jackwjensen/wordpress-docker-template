@@ -160,5 +160,48 @@ def test_an_ambiguous_or_unknown_name_is_refused() -> None:
         assert run(root, "investigate", "nothing-here")[0] == 2
 
 
+def _npm_registry(published_minutes_ago: int) -> Registry:
+    fresh = (datetime.now(UTC) - timedelta(minutes=published_minutes_ago)).isoformat()
+    return Registry(
+        {
+            "https://registry.npmjs.org/vite": {
+                "versions": {"8.3.7": {}, "8.3.8": {}},
+                "time": {"8.3.7": "2026-11-05T10:00:00Z", "8.3.8": fresh},
+            }
+        }
+    )
+
+
+@contextmanager
+def pnpm_repository(workspace: str = "") -> Iterator[Path]:
+    with repository() as root:
+        (root / "requirements.txt").unlink()
+        manifest = {"packageManager": "pnpm@11.7.0", "devDependencies": {"vite": "8.3.7"}}
+        (root / "package.json").write_text(json.dumps(manifest), encoding="utf-8")
+        if workspace:
+            (root / "pnpm-workspace.yaml").write_text(workspace, encoding="utf-8")
+        yield root
+
+
+def test_a_release_pnpm_will_not_install_yet_is_a_notice_not_a_block() -> None:
+    """Jack, 2026-11-11: never block a push on a release nobody can install today."""
+    with pnpm_repository() as root:
+        run(root, "init")
+        code, output = run(root, "check", registry=_npm_registry(60))
+        assert code == 0
+        assert "notice: npm:vite waiting" in output and "minimumReleaseAge 1440" in output
+        (root / "cache.json").unlink()  # the registry answer is cached for an hour; a day has passed
+        assert run(root, "check", registry=_npm_registry(60 * 25))[0] == 1, "judged once installable"
+
+
+def test_an_override_still_pinning_the_old_release_refuses_the_record() -> None:
+    with pnpm_repository("overrides:\n  vite: '8.3.7'\n") as root:
+        run(root, "init")
+        manifest = {"packageManager": "pnpm@11.7.0", "devDependencies": {"vite": "8.3.8"}}
+        (root / "package.json").write_text(json.dumps(manifest), encoding="utf-8")
+        code, output = run(root, "record", "vite", "8.3.8", "updated", "--by", "Jack", registry=_npm_registry(60 * 25))
+        assert code == 1 and "pnpm-workspace.yaml" in output, "the override is a site like any other"
+
+
 if __name__ == "__main__":
     sys.exit(run_module_tests(globals(), "deps.py"))

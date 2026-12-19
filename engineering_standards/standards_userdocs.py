@@ -40,7 +40,6 @@ Source of truth: engineering-standards/engineering_standards/standards_userdocs.
 
 from __future__ import annotations
 
-import os
 import re
 from fnmatch import fnmatch
 from pathlib import Path
@@ -49,6 +48,7 @@ from typing import Iterable
 from standards_core import CheckConfig, UserDocsConfig, Violation
 from standards_exemptions import exemption_reason, line_exemption_reason
 from standards_markdown import SKIP_DIRECTORIES, read_lines
+from standards_tree import walk_repository
 
 
 def check_userdocs(repo_root: Path, config: CheckConfig) -> Iterable[Violation]:
@@ -153,7 +153,7 @@ def _registry_topics(registry_path: Path, declared: UserDocsConfig) -> list[tupl
 def _relative_files(repo_root: Path) -> list[str]:
     """Every file's repo-relative posix path, pruned like the docs symbol walk."""
     relative_paths: list[str] = []
-    for directory, subdirectories, names in os.walk(repo_root):
+    for directory, subdirectories, names in walk_repository(repo_root):
         subdirectories[:] = [name for name in subdirectories if name not in SKIP_DIRECTORIES]
         base = Path(directory)
         relative_paths.extend((base / name).relative_to(repo_root).as_posix() for name in names)

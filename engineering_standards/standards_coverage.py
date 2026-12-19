@@ -44,7 +44,6 @@ Source of truth: engineering-standards/engineering_standards/standards_coverage.
 
 from __future__ import annotations
 
-import os
 import re
 from pathlib import Path
 from typing import Iterable
@@ -52,6 +51,7 @@ from typing import Iterable
 from standards_core import CheckConfig, Violation
 from standards_exemptions import exemption_reason, line_exemption_reason
 from standards_markdown import SKIP_DIRECTORIES, documentation_pages, read_lines
+from standards_tree import walk_repository
 
 ENV_KEY = re.compile(r"^([A-Z][A-Z0-9_]*)=")
 
@@ -101,7 +101,7 @@ def _management_commands(repo_root: Path) -> list[Path]:
     plumbing and shared helpers, not commands anyone invokes by name.
     """
     commands: list[Path] = []
-    for directory, subdirectories, names in os.walk(repo_root):
+    for directory, subdirectories, names in walk_repository(repo_root):
         subdirectories[:] = [name for name in subdirectories if name not in SKIP_DIRECTORIES]
         base = Path(directory)
         if base.name != "commands" or base.parent.name != "management":

@@ -89,6 +89,24 @@ DEFAULT_RULES_MAX_LINES = 500
 #     it is why this number more than halved rather than shaving a few lines.
 DEFAULT_RULES_CONTEXT_BUDGET = 610
 
+# How long ONE verification gate may run before it is killed, in seconds. A HANG GUARD, not a
+# performance budget: its job is to stop a watch-mode script or a wedged container command
+# from holding a push hostage forever, so it only has to be comfortably above any honest run.
+#
+# Why it is tunable at all: a gate's honest duration is a fact about the REPO, not about the
+# pack -- sourcetext.ai's pytest builds a three-corpus site and crossed 900 s on a slow
+# morning (2026-11-11), failing three pushes whose suite was green. The repo made its suite
+# faster first; the knob exists for the day the suite is honestly slow. Raising it is a
+# WEAKENING (a hung gate blocks a push for longer before the guard says so), so it carries a
+# written reason like every other relaxation; lowering it is free. The value is read by
+# `standards_gate_config.gate_timeout_seconds`, which refuses zero and negatives -- a zero
+# timeout fails every gate, which is the whole gate switched off backwards. The key lives
+# beside the default (rather than in standards_gate_config, which reads it) because this
+# module may not import that one: WEAKENINGS below names the key too, and the gate config
+# already imports the default from here.
+DEFAULT_GATE_TIMEOUT_SECONDS = 900
+GATE_TIMEOUT_KEY = "gateTimeoutSeconds"
+
 
 @dataclass(frozen=True)
 class UserDocsConfig:
@@ -137,6 +155,7 @@ MAX_TUNABLE_FILE_LINES = 1500
 # report "undeclared" is a skill asking -- test_sync_pack.py therefore holds both the
 # apply-standards and code-review skills to naming every key listed here. Adding a key to
 # CheckConfig.parse without adding it here and to both skills fails the pack's own tests.
+# (code-review names them in its reviewer brief, claude/skills/code-review/reviewers/.)
 DECLARATIONS = ("userDocs", "docsRouteInventories", "mustReadResults", "userFacingExceptions")
 
 # One `mustReadResults` entry: a dotted call name, `Session.Write` or bare `commit`. Validated
@@ -247,6 +266,9 @@ WEAKENINGS: dict[str, object] = {
     # file crossed the line -- so raising the number here is the one honest way to relax it,
     # and `collect_tuning` makes that cost a written reason printed on every run.
     "rulesContextBudget": lambda value: value > DEFAULT_RULES_CONTEXT_BUDGET,
+    # A longer leash before the hang guard calls a wedged gate hung. The gate reader
+    # (standards_gate_config) refuses the outright abuses -- zero, negatives, non-integers.
+    GATE_TIMEOUT_KEY: lambda value: isinstance(value, int) and value > DEFAULT_GATE_TIMEOUT_SECONDS,
 }
 
 

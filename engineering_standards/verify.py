@@ -2,9 +2,12 @@
 """Verify this repository. The one command the hooks, CI, and a human all run.
 
     python engineering_standards/verify.py --staged                # what a commit changes  (pre-commit)
-    python engineering_standards/verify.py                         # the whole repository  (pre-push, you)
-    python engineering_standards/verify.py --strict --format github    # CI
+    python engineering_standards/verify.py                         # the fast push stage: changes since trunk  (pre-push to master, you)
+    python engineering_standards/verify.py --ci --strict --format github    # the full gate  (CI: pull requests, master)
     python engineering_standards/verify.py --list                  # say what would run, run nothing
+
+With neither --staged nor --ci, the environment variable CI=true (set by every CI service)
+selects the CI stage, so a workflow still calling plain `verify.py --strict` keeps the full gate.
 
 WHY THIS EXISTS. "How do I check this repo?" had three answers that could disagree: the
 commit hook's own discovery logic, a hardcoded step list per stack in `ci/check-*.yml`,
@@ -50,16 +53,24 @@ from standards_gates import (  # noqa: E402  (path must be set before the import
 )
 from standards_git import repository_root  # noqa: E402  (same reason)
 from standards_hook_wiring import warning as hook_wiring_warning  # noqa: E402  (same reason)
+from standards_paydown import has_baseline, paydown_gap  # noqa: E402  (same reason)
 
 SKIP_VARIABLE = "SKIP_STANDARDS_GATE"
 
 
 def parse_arguments(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Run this repository's verification gates.")
-    parser.add_argument(
+    stages = parser.add_mutually_exclusive_group()
+    stages.add_argument(
         "--staged",
         action="store_true",
-        help="Commit stage: fast checks scoped to the staged files (default is the whole repo)",
+        help="Commit stage: fast checks scoped to the staged files (default is the push stage)",
+    )
+    stages.add_argument(
+        "--ci",
+        action="store_true",
+        help="CI stage: the full gate, including the dependency gate and the whole-tree scan "
+        "(selected by CI=true when no stage flag is given)",
     )
     parser.add_argument("--root", default=None, help="Repository root (default: discover from cwd)")
     parser.add_argument(
@@ -80,6 +91,15 @@ def parse_arguments(argv: list[str]) -> argparse.Namespace:
         help="Reporting format for the source scanner; 'github' emits workflow annotations",
     )
     return parser.parse_args(argv)
+
+
+def select_stage(arguments: argparse.Namespace) -> Stage:
+    """The stage: an explicit flag wins; otherwise CI=true (every CI service sets it) means CI."""
+    if arguments.staged:
+        return Stage.COMMIT
+    if arguments.ci or os.environ.get("CI", "").lower() == "true":
+        return Stage.CI
+    return Stage.PUSH
 
 
 def resolve_root(explicit: str | None) -> Path | None:
@@ -110,15 +130,37 @@ def report(results: list[GateResult]) -> None:
     """
     for result in results:
         if result.outcome is Outcome.PASSED:
-            print(f"  ok      {result.gate.name}")
+            print(f"  ok      {result.gate.name} ({result.seconds:.1f} s)")
             for notice in result.notices:
                 print(f"            {notice}")
         elif result.outcome is Outcome.SKIPPED:
-            print(f"  skipped {result.gate.name} -- {result.detail}")
+            print(f"  skipped {result.gate.name} ({result.seconds:.1f} s) -- {result.detail}")
 
     for result in results:
         if result.is_failure:
-            print(f"\nFAILED: {result.gate.name}\n{result.detail}", file=sys.stderr)
+            print(f"\nFAILED: {result.gate.name} ({result.seconds:.1f} s)\n{result.detail}", file=sys.stderr)
+
+
+def report_paydown_gap(root: Path, stage: Stage, strict: bool) -> bool:
+    """Name a pay-down check CI could not run; True when --strict makes that a failure.
+
+    The pay-down check is an argument on the source-limits gate, so when CI cannot resolve a
+    trunk it simply is not passed -- and the gate still prints `ok`. Named here so "it passed"
+    and "it never ran" stay apart. Under --strict it fails only where there is debt to pay
+    down: a repo with no baseline loses nothing by the check not running.
+    """
+    gap = paydown_gap(root) if stage is Stage.CI else None
+    if gap is None:
+        return False
+    print(f"  notice  {gap}")
+    if not (strict and has_baseline(root)):
+        return False
+    print(
+        "\nverify: --strict, and this repo has a baseline, so a pay-down check that "
+        "could not run counts as a failure. Check out with full history.",
+        file=sys.stderr,
+    )
+    return True
 
 
 def main(argv: list[str]) -> int:
@@ -133,7 +175,7 @@ def main(argv: list[str]) -> int:
         print("error: not inside a git repository, and no valid --root given", file=sys.stderr)
         return 2
 
-    stage = Stage.COMMIT if arguments.staged else Stage.PUSH
+    stage = select_stage(arguments)
     gates = build_gates(root, stage, arguments.format)
 
     if arguments.list_only:
@@ -167,12 +209,17 @@ def main(argv: list[str]) -> int:
             file=sys.stderr,
         )
 
-    # At push only, and not a gate: holding an unwired clone is a state of somebody's working
-    # copy, not a finding about the code, so it changes no exit code. "Your commit gate is
-    # not running" cannot be said at the commit stage, because if it is true then no
-    # commit-stage check runs to say it -- push is the one moment the message reaches anybody,
-    # whether the hook, CI or a human invoked this. Silent under CI, where no hooks is correct.
-    if stage is Stage.PUSH:
+    # Called first so its notice always prints, whatever the skips already decided.
+    strict_failure = report_paydown_gap(root, stage, arguments.strict) or strict_failure
+
+    # Beyond the commit stage only, and not a gate: holding an unwired clone is a state of
+    # somebody's working copy, not a finding about the code, so it changes no exit code. "Your
+    # commit gate is not running" cannot be said at the commit stage, because if it is true
+    # then no commit-stage check runs to say it -- push is the one moment the message reaches
+    # anybody, whether the hook or a human invoked this. Still asked at the CI stage because a
+    # developer can run `--ci` locally, exactly as the old whole-repo default was run; silent
+    # under a real CI run, where no hooks is correct.
+    if stage is not Stage.COMMIT:
         wiring = hook_wiring_warning(root)
         if wiring is not None:
             print(wiring, file=sys.stderr)

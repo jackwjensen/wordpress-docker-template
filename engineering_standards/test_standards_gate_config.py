@@ -24,7 +24,9 @@ from typing import Iterator
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from standards_gate_config import (  # noqa: E402
+    DEFAULT_GATE_TIMEOUT_SECONDS,
     gate_overrides,
+    gate_timeout_seconds,
     project_overrides,
 )
 
@@ -90,7 +92,46 @@ def test_a_project_with_no_declaration_gets_an_empty_mapping():
         assert project_overrides(root, root / "apps" / "web", {".": {"x": "y"}}) == {}
 
 
+def test_the_timeout_defaults_when_nothing_declares_one():
+    with repo() as root:
+        assert gate_timeout_seconds(root) == DEFAULT_GATE_TIMEOUT_SECONDS
+    with repo('{"maxFileLines": 400}') as root:
+        assert gate_timeout_seconds(root) == DEFAULT_GATE_TIMEOUT_SECONDS
+
+
+def test_a_declared_timeout_is_returned():
+    with repo('{"gateTimeoutSeconds": 1800}') as root:
+        assert gate_timeout_seconds(root) == 1800
+
+
+def test_a_malformed_config_degrades_to_the_default_timeout():
+    """Same direction as gate_overrides: a typo in the FILE must not stop the gates running."""
+    with repo('{"gateTimeoutSeconds": ') as root:
+        assert gate_timeout_seconds(root) == DEFAULT_GATE_TIMEOUT_SECONDS
+
+
+def test_a_present_but_invalid_timeout_is_refused_loudly():
+    """The opposite direction from a malformed file, deliberately: the KEY was written, so
+    somebody meant something, and silently running on the default would hide that the
+    request was ignored. Zero would fail every gate -- the gates switched off backwards.
+
+    A plain loop rather than pytest.mark.parametrize: standards_selftest runs these files
+    where pytest is absent, and it calls each test with no arguments.
+    """
+    for declared in ("0", "-60", '"900"', "true", "12.5"):
+        with repo(f'{{"gateTimeoutSeconds": {declared}}}') as root:
+            try:
+                gate_timeout_seconds(root)
+            except SystemExit as refused:
+                assert "gateTimeoutSeconds" in str(refused), f"the refusal must name the key; got: {refused}"
+            else:
+                raise AssertionError(f"a declared {declared} must be refused, not defaulted")
+
+
 if __name__ == "__main__":
     from standards_selftest import run_module_tests
 
-    raise SystemExit(run_module_tests(sys.modules[__name__]))
+    # globals() and a label, not the module object: the runner iterates a namespace dict.
+    # The old call died on a TypeError the moment anyone ran this file directly -- loudly,
+    # at least, which is why it could sit unnoticed next to a working pytest path.
+    raise SystemExit(run_module_tests(globals(), "gate config"))

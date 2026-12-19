@@ -62,7 +62,6 @@ Source of truth: engineering-standards/engineering_standards/standards_tests.py
 
 from __future__ import annotations
 
-import os
 import re
 from pathlib import Path
 from typing import Iterable
@@ -70,6 +69,8 @@ from typing import Iterable
 from standards_core import CheckConfig, Violation
 from standards_exemptions import exemption_reason, line_exemption_reason
 from standards_markdown import SKIP_DIRECTORIES, read_lines
+from standards_scope import is_excluded, should_check
+from standards_tree import walk_repository
 
 TESTS_UNCOVERED_MODULE_RULE = "tests-uncovered-module"
 TEST_WITHOUT_ASSERTION_RULE = "test-without-assertion"
@@ -77,6 +78,15 @@ TEST_ALWAYS_PASSES_RULE = "test-always-passes"
 TEST_SILENTLY_SKIPPED_RULE = "test-silently-skipped"
 
 SOURCE_SUFFIXES = frozenset({".py", ".cs", ".php", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"})
+
+# Script suites: read as test CORPUS only, never judged as modules (2026-12-19). A repo whose
+# behaviour is a running container is tested end to end by a shell script -- the WordPress
+# template's `tests/smoke.sh` starts the stack and asserts on what the entrypoint generated --
+# and with only SOURCE_SUFFIXES read, no such suite could ever cover anything, so a module
+# tested on every CI run stayed reported uncovered. The evidence bar is unchanged: a script
+# test covers a module by its FILENAME claim or by a symbol the module defines, never by a
+# passing mention of its path.
+TEST_SCRIPT_SUFFIXES = frozenset({".sh", ".bash", ".bats", ".ps1"})
 
 # Directories whose contents are verified some other way, or are not ours. Deliberately
 # short: every entry is a claim that there is nothing to run, not that it would be awkward.
@@ -256,13 +266,32 @@ def _defined_symbols(lines: list[str]) -> set[str]:
     return names
 
 
+def _add_to_suite(
+    path: Path,
+    lines: list[str],
+    corpus: list[str],
+    named_by_filename: dict[str, list[Path]],
+) -> None:
+    """One test file's evidence: its text for symbol matching, its filename for the claim."""
+    corpus.append("\n".join(lines))
+    scope = _filename_claim_scope(path)
+    for subject in _subjects_of_test_filename(path.stem):
+        named_by_filename.setdefault(subject, []).append(scope)
+
+
 def _collect_modules_and_suite(
     repo_root: Path,
+    config: CheckConfig,
 ) -> tuple[list[tuple[Path, set[str], list[str]]], list[str], dict[str, list[Path]]]:
     """One walk: the modules that could be tested, and everything the suite says.
 
     Split from the reporting half so each is readable on its own -- collection is a
     tree walk, the report is a judgment per module, and they share only the result.
+
+    Every file passes `should_check` first, the scope every other rule uses: the repo's own
+    `excludePathFragments` (vendored code it committed verbatim), generated names (`.min.js`)
+    and the pack's files inside a consumer. This walk used to skip only its own directory
+    list, so a WordPress plugin a repo had excluded was still judged file by file (2026-11-30).
     """
     modules: list[tuple[Path, set[str], list[str]]] = []
     corpus: list[str] = []
@@ -273,21 +302,22 @@ def _collect_modules_and_suite(
     # so one app's `test_admin.py` does not silence every other app's `admin.py`.
     named_by_filename: dict[str, list[Path]] = {}
 
-    for directory, subdirectories, names in os.walk(repo_root):
+    for directory, subdirectories, names in walk_repository(repo_root):
         subdirectories[:] = [
             name for name in subdirectories if name not in SKIP_DIRECTORIES and name not in UNTESTABLE_DIRECTORIES
         ]
         base = Path(directory)
         for name in names:
             path = base / name
-            if path.suffix not in SOURCE_SUFFIXES:
+            if path.suffix in TEST_SCRIPT_SUFFIXES:
+                if _is_test_path(path, repo_root) and not is_excluded(path, repo_root, config):
+                    _add_to_suite(path, read_lines(path), corpus, named_by_filename)
+                continue
+            if path.suffix not in SOURCE_SUFFIXES or not should_check(path, repo_root, config):
                 continue
             lines = read_lines(path)
             if _is_test_path(path, repo_root):
-                corpus.append("\n".join(lines))
-                scope = _filename_claim_scope(path)
-                for subject in _subjects_of_test_filename(path.stem):
-                    named_by_filename.setdefault(subject, []).append(scope)
+                _add_to_suite(path, lines, corpus, named_by_filename)
                 continue
             symbols = _defined_symbols(lines)
             if symbols:
@@ -307,7 +337,7 @@ def check_tests_cover_modules(repo_root: Path, config: CheckConfig) -> Iterable[
     if not config.check_tests:
         return
 
-    modules, corpus, named_by_filename = _collect_modules_and_suite(repo_root)
+    modules, corpus, named_by_filename = _collect_modules_and_suite(repo_root, config)
     text = "\n".join(corpus)
     for path, symbols, lines in modules:
         # Two signals, both requiring that somebody actually looked at this module: a test

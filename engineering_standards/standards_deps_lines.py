@@ -46,8 +46,12 @@ class Position:
 
 
 def pinned_name(dependency: Dependency) -> str:
-    """The release a pin names: an Action's tag comment, else the version as written."""
-    return dependency.label if dependency.ecosystem == ACTION and dependency.label else dependency.release
+    """The release a pin names: an Action's tag comment, else the version as written -- less any
+    range operator, so an unpinned `^10.0.33` sits in line 10 and its hint names a 10.x pin
+    rather than the newest release of any major."""
+    if dependency.ecosystem == ACTION and dependency.label:
+        return dependency.label
+    return dependency.release.lstrip("^~=<> ")
 
 
 def is_current(dependency: Dependency, release: Release) -> bool:

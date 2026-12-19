@@ -20,13 +20,15 @@ concurrency:
 jobs:
   lint:
     name: Lint & static checks
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     # Both compose files require them; a fake value is enough for `docker compose config`.
     env:
       MYSQL_ROOT_PASSWORD: ci-validate-only # standards: committed-credential exempt -- fake value for `docker compose config` only; no database ever starts with it
       WORDPRESS_DB_PASSWORD: ci-validate-only # standards: committed-credential exempt -- fake value for `docker compose config` only; no database ever starts with it
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # nothing in this job pushes
 
       - name: ShellCheck
         run: shellcheck scripts/*.sh dev.sh tests/*.sh docker/openlitespeed/*.sh
@@ -62,7 +64,7 @@ jobs:
       # Same PHP minor as the image's lsphp.
       - name: PHP syntax check
         run: |
-          docker run --rm -v "$PWD:/repo" -w /repo php:8.5-cli \
+          docker run --rm -v "$PWD:/repo" -w /repo php:8.5.14-cli \
             sh -c 'find . -name "*.php" -not -path "./vendor/*" -print0 | xargs -0 -n1 php -l'
 
       # ruff AND pytest: `verify.py --strict` turns a skipped gate into a failure. Installed
@@ -80,9 +82,11 @@ jobs:
 
   build-and-smoke:
     name: Build image & smoke test
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # nothing in this job pushes
 
       - name: Build image and run smoke test
         # Retry to ride out transient Docker Hub pull rate-limits on shared runners.
@@ -99,7 +103,7 @@ jobs:
     name: Deploy
     needs: [lint, build-and-smoke]
     if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     # Never two deploys at once; queue instead of cancelling.
     concurrency:
       group: deploy-production

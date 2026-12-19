@@ -71,15 +71,14 @@ Source of truth: engineering-standards/engineering_standards/standards_disclosur
 
 from __future__ import annotations
 
-import os
 import re
 from pathlib import Path
 from typing import Iterable
 
 from standards_core import CheckConfig, Violation, iter_code_lines, warn_unreadable
 from standards_exemptions import HEADER_SCAN_LINES, exemption_reason, line_exemption_reason
-from standards_git import ignored_files
 from standards_scope import MIGRATION_FRAGMENT
+from standards_tree import walk_repository
 
 # ---- disclosure-file ---------------------------------------------------------------------
 
@@ -216,22 +215,19 @@ def check_sensitive_files(repo_root: Path, config: CheckConfig) -> Iterable[Viol
     GIT-IGNORED FILES ARE SKIPPED, and this matters more here than for the sql-dump rule: a
     local `db.sqlite3` or `.env`-adjacent file is routinely gitignored and present on disk, and
     flagging one git does not track would be a false positive on every developer's machine. The
-    rule is about what is committed, so it asks git what is ignored and walks past it.
+    rule is about what is committed, so `walk_repository` walks past what git ignores.
 
     A file under fixtures/seeds/tests/samples/examples is treated as a deliberate, reviewed
     template or fixture and skipped -- the per-location opt-out this family uses in place of a
     config flag.
     """
     _ = config  # no per-repo flag: the opt-out is a fixtures/samples/tests location
-    ignored = ignored_files(repo_root)
 
-    for dirpath, dirnames, filenames in os.walk(repo_root):
+    for dirpath, dirnames, filenames in walk_repository(repo_root):
         dirnames[:] = [d for d in dirnames if d.casefold() not in PRUNED_DIRECTORIES]
 
         for filename in filenames:
             path = Path(dirpath) / filename
-            if path in ignored:
-                continue
             posix = "/" + path.relative_to(repo_root).as_posix().casefold()
             reason = _sensitive_reason(posix, filename.casefold())
             if reason is None:
@@ -383,9 +379,7 @@ def check_committed_sql_dump(repo_root: Path, config: CheckConfig) -> Iterable[V
     is read.
     """
     _ = config  # no per-repo flag: the opt-outs are a location and an in-file marker
-    ignored = ignored_files(repo_root)
-
-    for dirpath, dirnames, filenames in os.walk(repo_root):
+    for dirpath, dirnames, filenames in walk_repository(repo_root):
         dirnames[:] = [d for d in dirnames if d.casefold() not in PRUNED_DIRECTORIES]
 
         for filename in filenames:
@@ -393,8 +387,6 @@ def check_committed_sql_dump(repo_root: Path, config: CheckConfig) -> Iterable[V
                 continue
 
             path = Path(dirpath) / filename
-            if path in ignored:
-                continue
             relative = "/" + path.relative_to(repo_root).as_posix().casefold() + "/"
             if any(fragment in relative for fragment in SQL_EXEMPT_DIR_FRAGMENTS):
                 continue

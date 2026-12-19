@@ -109,8 +109,8 @@ are"). That wording granted permission and required nothing, and permission is n
 an optional refactor loses every race against a deadline, so it is always the thing that
 gets dropped, and a rule that costs nothing to skip is not a rule.
 
-`check-source-limits.py --paydown` enforces it at push and in CI. Two conditions, because
-either alone leaks:
+`check-source-limits.py --paydown` enforces it at push and again in CI. Two conditions,
+because either alone leaks:
 
 1. The file is **below its size recorded at the base ref** — proof this branch paid
    something down.
@@ -167,7 +167,7 @@ characterisation test first**, not to leave it at 871 lines.
 **A split is not finished when the line count drops.** Each extracted piece is a module no
 test names, so the finding count rises first, and `max-lines-per-function` (staged files
 only) is usually still unmet. Budget both rounds; take the second only where the pieces are
-real. Measurements: [docs/refactoring.md](../../docs/refactoring.md).
+real. Measurements: [engineering-standards/docs/refactoring.md](https://github.com/jackwjensen/engineering-standards/blob/master/docs/refactoring.md).
 
 ## When a threshold is genuinely wrong
 

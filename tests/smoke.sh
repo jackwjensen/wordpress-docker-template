@@ -44,6 +44,7 @@ trap cleanup EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 in_wp() { "${COMPOSE[@]}" exec -T wordpress "$@"; }
 # One SQL statement as MySQL's root, inside the mysql container (the password stays there).
+# shellcheck disable=SC2016  # $MYSQL_ROOT_PASSWORD and $1 are the inner sh's, single-quoted on purpose
 as_db_root() { "${COMPOSE[@]}" exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot -N -e "$1"' sh "$1"; }
 ensure_db_user() { "${COMPOSE[@]}" exec -T mysql sh -s < scripts/ensure-db-user.sh; }
 wp() { "${COMPOSE[@]}" exec -T wordpress wp "$@"; }
@@ -107,6 +108,7 @@ db_identity() { wp eval 'global $wpdb; echo $wpdb->get_var( "SELECT CURRENT_USER
 [ "$(db_identity)" = "wordpress@%" ] || fail "WordPress connects to MySQL as '$(db_identity)', not its own 'wordpress' account"
 # shellcheck disable=SC2016
 grants="$(wp eval 'global $wpdb; echo implode( "\n", $wpdb->get_col( "SHOW GRANTS" ) );')"
+# shellcheck disable=SC2016  # the backticks are MySQL's identifier quotes, matched literally
 printf '%s\n' "$grants" | grep -v '^GRANT USAGE ON \*\.\* ' | grep -v ' ON `wordpress`\.\* ' \
   && fail "WordPress's account holds rights beyond the wordpress database"
 # A site whose volume predates the account: scripts/ensure-db-user.sh creates it there too.
@@ -142,6 +144,7 @@ status_within /smoke-redirect 302 || fail "an edited .htaccess was never applied
 
 echo "==> Asserting the server refuses PHP in uploads, xmlrpc.php, plugins' private files and logs"
 status_of() { in_wp curl -s -o /dev/null -w '%{http_code}' "$@"; }
+# shellcheck disable=SC2016  # $d is the inner sh's loop variable, single-quoted on purpose
 in_wp sh -c 'cd /var/www/html/wp-content \
   && mkdir -p uploads/wc-logs uploads/woocommerce_uploads uploads/wpforms wflogs \
   && printf "<?php echo \"smoke-php-ran\";\n" > uploads/smoke.php \
@@ -179,19 +182,9 @@ leftovers="$(in_wp sh -c 'cd /var/www/html && ls -d installer.php installer-back
 rm -rf "$dup_dir"
 # The import hands wp-content to www-data; in the smoke stack it already was, so nothing to undo.
 
-echo "==> Asserting a restart keeps the secret keys and an imported table prefix"
-keys_before="$(in_wp grep "'AUTH_KEY'" /var/www/html/wp-config.php)"
-# As if Duplicator had imported a site with its own prefix.
-in_wp sed -i "s/^\$table_prefix = 'wp_';/\$table_prefix = 'dup_';/" /var/www/html/wp-config.php
-restart_wp
-[ "$(in_wp grep "'AUTH_KEY'" /var/www/html/wp-config.php)" = "$keys_before" ] || fail "restart changed the secret keys"
-in_wp grep -q "^\$table_prefix = 'dup_';" /var/www/html/wp-config.php || fail "restart reset the imported table prefix"
-in_wp sed -i "s/^\$table_prefix = 'dup_';/\$table_prefix = 'wp_';/" /var/www/html/wp-config.php
-in_wp grep -q "define( 'WP_DEBUG', true );" /var/www/html/wp-config.php || fail "WORDPRESS_DEBUG=true did not switch WP_DEBUG on"
-in_wp grep -q "define('WP_DEBUG_LOG', '/usr/local/lsws/logs/wp-debug.log');" /var/www/html/wp-config.php \
-  || fail "the dev debug log is not outside the docroot"
-"${COMPOSE[@]}" exec -T -e WORDPRESS_DEBUG=false wordpress php /usr/local/lib/wordpress-docker/make-wp-config.php >/dev/null
-in_wp grep -q "define( 'WP_DEBUG', false );" /var/www/html/wp-config.php || fail "WORDPRESS_DEBUG=false left WP_DEBUG on"
+# The generated wp-config.php: its own file, so the test names the generator it covers.
+# shellcheck source=tests/make-wp-config.test.sh
+source tests/make-wp-config.test.sh
 
 echo "==> Asserting core follows the image (restore, upgrade, never downgrade)"
 image_version="$(installed_version)"
