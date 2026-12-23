@@ -52,6 +52,8 @@ services:
       - /usr/local/lsws/admin/conf:size=4m,uid=33,gid=33,mode=0750
       - /usr/local/lsws/tmp:size=16m,uid=33,gid=33,mode=0750
       - /usr/local/lsws/cgid:size=1m,uid=33,gid=33,mode=0750
+      # Prepared at every start since OpenLiteSpeed 1.9.5, which will not start without it.
+      - /usr/local/lsws/extapp-sock:size=1m,uid=33,gid=33,mode=0711
     volumes:
       # Core, the generated wp-config.php (its secret keys) and .htaccess (permalinks, LiteSpeed
       # Cache's rules) — kept across restarts; the entrypoint upgrades core from a newer image.

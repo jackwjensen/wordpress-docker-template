@@ -26,6 +26,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   docroot to `/usr/local/lsws/logs/wp-debug.log`.
 - `sync-db-from-prod` connects as the deploy user (`DEPLOY_USER`, default `deploy`) instead of
   root, dumps with the container's own password, and validates its URL arguments.
+- **WordPress 7.1.5 and OpenLiteSpeed 1.9.5** (PHP 8.5.13), from 7.1.3 and 1.9.4. OpenLiteSpeed
+  1.9.5 creates `/usr/local/lsws/extapp-sock` at start and exits when it cannot, so the
+  Dockerfile creates it for `www-data` and `docker-compose.yml` mounts a tmpfs there. A site
+  that takes the new base image needs both.
 - Dependabot proposes base-image updates weekly (was monthly).
 - **CI**: the engineering-standards pack moves to 2026.12.19-1. Runners are pinned to
   `ubuntu-26.04` (was `ubuntu-latest`), the PHP lint image to `php:8.5.14-cli` (was the

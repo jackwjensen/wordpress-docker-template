@@ -12,7 +12,7 @@ latest release.
 | older tags                         | ❌        |
 
 The shipped stack tracks current, supported upstream versions (WordPress 7.1,
-OpenLiteSpeed 1.9, PHP 8.5, MySQL 26.7), and Dependabot proposes updates monthly.
+OpenLiteSpeed 1.9, PHP 8.5, MySQL 26.7), and Dependabot proposes image updates weekly.
 
 ## Reporting a vulnerability
 

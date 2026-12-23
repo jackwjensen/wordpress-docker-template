@@ -11,10 +11,10 @@
 # installs it into the wp-html volume, and upgrades the volume's core when this stage is newer.
 # Its wp-config-docker.php reads the environment on every request, which lsphp cannot — dropped;
 # docker/openlitespeed/make-wp-config.php writes wp-config.php instead.
-FROM wordpress:7.1.3-php8.5-fpm AS core
+FROM wordpress:7.1.5-php8.5-fpm AS core
 RUN rm /usr/src/wordpress/wp-config-docker.php
 
-FROM litespeedtech/openlitespeed:1.9.4-lsphp85
+FROM litespeedtech/openlitespeed:1.9.5-lsphp85
 
 # curl: the container HEALTHCHECK below, the deploy-time health probe (scripts/healthcheck.sh
 # in "compose service" mode) and the WP-CLI download.
@@ -65,9 +65,14 @@ COPY --chmod=755 docker/openlitespeed/entrypoint.sh /usr/local/bin/wordpress-ent
 # configuration into conf/ and a download into admin/conf/ at every start, so those two are
 # tmpfs mounts, and the configuration itself is kept in *.image here and copied in by the
 # entrypoint — a volume there would freeze the first image's configuration forever.
-RUN chown -R www-data:www-data \
+#
+# extapp-sock is not in the base image: OpenLiteSpeed creates it at start since 1.9.5, which
+# www-data may not do in root's /usr/local/lsws, and the server then refuses to start.
+RUN mkdir -p /usr/local/lsws/extapp-sock \
+    && chown -R www-data:www-data \
         /usr/local/lsws/conf /usr/local/lsws/admin /usr/local/lsws/logs /usr/local/lsws/tmp \
         /usr/local/lsws/cachedata /usr/local/lsws/cgid /usr/local/lsws/autoupdate \
+        /usr/local/lsws/extapp-sock \
     && cp -a /usr/local/lsws/conf /usr/local/lsws/conf.image \
     && cp -a /usr/local/lsws/admin/conf /usr/local/lsws/admin/conf.image \
     && mkdir -p /var/www/html/wp-content/uploads /var/www/html/wp-content/themes \

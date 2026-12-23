@@ -12,10 +12,10 @@ hosts run OpenLiteSpeed + the LiteSpeed Cache plugin; he has bad experiences wit
 and WP Rocket). Carried over from Ellengaard (`ellengaard-dk` commit `20b8a09`), which moved from
 nginx + PHP-FPM the same day; this template moved from Apache.
 
-- `Dockerfile` = `litespeedtech/openlitespeed:1.9.4-lsphp85` (Ubuntu 26.04, PHP 8.5.12;
+- `Dockerfile` = `litespeedtech/openlitespeed:1.9.5-lsphp85` (Ubuntu 26.04, PHP 8.5.13;
   extensions a superset of the official image's except `pdo_sqlite`/`sqlite3`) + curl + pinned
   WP-CLI + `config/uploads.ini` (as `mods-available/zz-uploads.ini`, lsphp's ini scan dir).
-- WordPress core comes from the official `wordpress:7.1.3-php8.5-fpm` image (multi-stage `core`,
+- WordPress core comes from the official `wordpress:7.1.5-php8.5-fpm` image (multi-stage `core`,
   with `wp-config-docker.php` removed). Every image and action is pinned to one exact release
   (`mysql:26.7.0`, actions by commit SHA); Dependabot proposes the moves.
 - `docker/openlitespeed/` = server config (`httpd_config.conf`: `www-data`, `disableWebAdmin 1`,
@@ -121,6 +121,7 @@ with `docker diff` on a running site (2026-10-08), and each path is a mount:
 | `/tmp` | tmpfs, 512 MB | OpenLiteSpeed's sockets and swap, PHP uploads (256 MB max), WP-CLI's cache |
 | `/usr/local/lsws/conf`, `/usr/local/lsws/admin/conf` | tmpfs | OpenLiteSpeed writes parsed copies of its config beside it at start |
 | `/usr/local/lsws/tmp`, `/usr/local/lsws/cgid` | tmpfs | a download and a socket |
+| `/usr/local/lsws/extapp-sock` | tmpfs | created at start since OpenLiteSpeed 1.9.5 (found 2026-12-23); without it the server refuses to start |
 
 The configuration directory cannot be a volume: Docker seeds a volume from the image only
 once, so every later image's configuration would be ignored. The image keeps it in
