@@ -61,26 +61,29 @@ wizard (which the health check counts as healthy).
 **Rollback:** repository variable `DEPLOY_USER=root`, revert the commit and push, and point
 the proxy back at `<site>-wordpress`.
 
-### The deploy now pulls images; MySQL moves to 26.7.0 (Innovation)
+### The deploy now pulls images; MySQL moves to 26.10.0.1 (Innovation)
 **Applies to:** any deployed site that takes this version, and any local dev stack with an
 existing `mysql-data` volume. Informational for the template itself, which deploys nowhere;
 a fresh clone starts on an empty volume and is unaffected.
 **Why it matters:** until now no deploy pulled, so the server kept whichever `mysql:8.4` it
-first downloaded. The first deploy with this change pulls `mysql:26.7.0`, and **MySQL refuses
-an in-place upgrade from 8.4 straight to 26.7**: the only supported route is 8.4 LTS → 9.7.x
-LTS → 26.7 ([upgrade paths](https://dev.mysql.com/doc/refman/26.7/en/upgrade-paths.html)).
+first downloaded. The first deploy with this change pulls `mysql:26.10.0.1`, and **MySQL refuses
+an in-place upgrade from 8.4 straight to 26.10**: the only supported route is 8.4 LTS → 9.7.x
+LTS → 26.10 ([upgrade paths](https://dev.mysql.com/doc/refman/26.10/en/upgrade-paths.html)).
 Deployed as-is on 8.4 data, the database container does not start and the site is down
-until the deploy rolls back. 26.7 is an Innovation release: it is supported only until the
-next Innovation release (26.10), so keep taking Dependabot's MySQL bumps. The deploy also
-needs Docker Hub reachable from the server (the rollback does not).
+until the deploy rolls back. Data from 26.7 is upgraded in place at the first start (tested on
+a throwaway volume, 2026-12-23), and **26.7 cannot open it afterwards**: a deploy that fails
+after that point rolls the code back to an image that no longer starts on the data. An
+Innovation release is supported only until the next one, so keep taking Dependabot's MySQL
+bumps. The deploy also needs Docker Hub reachable from the server (the rollback does not).
 **Before deploying:** take a database dump (`docker compose exec mysql mysqldump …`, or the
-server's backup routine) and keep it. Then either step the volume through 9.7 first
+server's backup routine) and keep it, whichever version the site is on. From 26.7 that is
+enough. From 8.4, either step the volume through 9.7 first
 (set `image: mysql:9.7.2` on the server, `docker compose up -d mysql`, wait for healthy,
-check `docker logs <site>-db`), or load the dump into a fresh 26.7 volume after the deploy.
-**After:** `docker compose exec mysql mysql --version` reports 26.7.0; check
+check `docker logs <site>-db`), or load the dump into a fresh 26.10 volume after the deploy.
+**After:** `docker compose exec mysql mysql --version` reports 26.10; check
 `docker logs <site>-db` for upgrade errors; load the public URL and confirm 200.
-**Rollback:** data that 26.7 (or 9.7) has opened cannot go back to 8.4 in place. Restore the
-dump into a fresh volume on `mysql:8.4.11` and revert the commit.
+**Rollback:** data that 26.10 has opened cannot go back to 26.7, 9.7 or 8.4 in place. Restore
+the dump into a fresh volume on the version it came from and revert the commit.
 
 ## Deployed
 

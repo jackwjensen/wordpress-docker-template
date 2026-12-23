@@ -26,7 +26,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   docroot to `/usr/local/lsws/logs/wp-debug.log`.
 - `sync-db-from-prod` connects as the deploy user (`DEPLOY_USER`, default `deploy`) instead of
   root, dumps with the container's own password, and validates its URL arguments.
-- **WordPress 7.1.5 and OpenLiteSpeed 1.9.5** (PHP 8.5.13), from 7.1.3 and 1.9.4. OpenLiteSpeed
+- **MySQL 26.10.0.1**, a critical security update, from 26.7.0, whose support ended with 26.10.
+  Existing 26.7 data is upgraded in place and cannot go back: take a dump first
+  (see `PUBLISH_NOTES.md`).
+- **WordPress 7.2.0 and OpenLiteSpeed 1.9.5** (PHP 8.5.13), from 7.1.3 and 1.9.4. OpenLiteSpeed
   1.9.5 creates `/usr/local/lsws/extapp-sock` at start and exits when it cannot, so the
   Dockerfile creates it for `www-data` and `docker-compose.yml` mounts a tmpfs there. A site
   that takes the new base image needs both.
